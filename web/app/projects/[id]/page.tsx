@@ -3,6 +3,9 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/useAuth";
 import type { Camera, Deliverable, Job, Person, Project, Removal } from "@/lib/types";
+import Icon from "@/components/Icon";
+import Processing from "@/components/Processing";
+import { projectStatus } from "@/lib/status";
 
 const KIND_LABEL: Record<string, string> = {
   episode: "Full episode", part: "Full-quality parts", trailer: "Trailer", short: "Shorts",
@@ -87,160 +90,193 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
     await supabase.from("jobs").insert({ project_id: p!.id, kind, params }); load();
   }
 
+  const st = projectStatus(p.status, job);
+  const outputs = Object.entries(KIND_LABEL).filter(([k]) => k !== "inspect").map(([kind, label]) => ({ kind, label, items: dels.filter((d) => d.kind === kind) })).filter((g) => g.items.length);
+  const size = (b: number | null) => (b ? (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`) : "");
   return (
     <>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <div><h1 style={{ marginBottom: 0 }}>{p.name}</h1><div className="muted">{p.episode_label} {p.guest_line && `· ${p.guest_line}`}</div></div>
-        <span className="pill">{p.status}</span>
+      <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+        <div style={{ minWidth: 0 }}>
+          <div className="eyebrow">{p.episode_label || "Project"}</div>
+          <h1>{p.name}</h1>
+          {p.guest_line && <div className="muted">{p.guest_line}{p.guest_subline ? ` · ${p.guest_subline}` : ""}</div>}
+        </div>
+        <span className={`badge ${st.cls}`} style={{ marginTop: 8 }}>{st.label}</span>
       </div>
 
-      <div className="card">
-        {gone ? (
-          <span className="muted">Raw footage deleted on {fmt(p.footage_deleted_at!)} to save storage. Your finished files below are kept. To re-edit, create a new episode and upload the footage again.</span>
-        ) : p.footage_delete_at ? (
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <span className="muted">
-              {new Date(p.footage_delete_at) <= new Date()
-                ? "Raw footage will be deleted within the hour."
-                : `Raw footage will be deleted automatically on ${fmt(p.footage_delete_at)}. Re-edit before then if you need changes.`}
-            </span>
-            <button className="ghost" onClick={deleteFootageNow}>{confirmDelete ? "Click again to delete permanently" : "Delete raw footage now"}</button>
-          </div>
-        ) : (
-          <span className="muted">Raw footage is kept until 7 days after your last full edit, then deleted automatically.</span>
+      {job && <Processing job={job} />}
+
+      <div className="card row" style={{ justifyContent: "space-between", padding: "12px 18px" }}>
+        <span className="row muted" style={{ gap: 10, fontSize: 14 }}>
+          <Icon name="database" size={16} />
+          {gone ? <>Raw footage deleted on {fmt(p.footage_deleted_at!)} to save storage. Finished files below are kept. To re-edit, create a new project and upload the footage again.</>
+            : p.footage_delete_at
+              ? (new Date(p.footage_delete_at) <= new Date() ? "Raw footage will be deleted within the hour."
+                : `Raw footage will be deleted automatically on ${fmt(p.footage_delete_at)}. Re-edit before then if you need changes.`)
+              : "Raw footage is kept until 7 days after your last full edit, then deleted automatically."}
+        </span>
+        {!gone && p.footage_delete_at && (
+          <button className="ghost" onClick={deleteFootageNow} style={confirmDelete ? { borderColor: "var(--bad)", color: "var(--bad)" } : undefined}>
+            <Icon name="trash" size={16} />{confirmDelete ? "Click again to delete permanently" : "Delete raw footage now"}
+          </button>
         )}
       </div>
 
-      {job && (
-        <div className="card">
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <strong>{job.kind === "inspect" ? "Detecting faces" : job.kind === "preview" ? "Preview" : "Full edit"}: {job.status}{job.stage ? ` · ${job.stage}` : ""}</strong>
-            <span className="muted">{Math.round((job.progress ?? 0) * 100)}%</span>
+      {outputs.length > 0 && (<>
+        <h2><Icon name="film" />Clips & deliverables</h2>
+        {outputs.filter((g) => g.kind === "episode" || g.kind === "trailer").length > 0 && (
+          <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))" }}>
+            {outputs.filter((g) => g.kind === "episode" || g.kind === "trailer").flatMap((g) => g.items.slice(-1).map((d) => (
+              <div className="card" key={d.id} style={{ margin: 0 }}>
+                <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                  <strong>{g.label}</strong><span className="badge ready">16:9</span>
+                </div>
+                {urls[d.id] && <video className="thumb" controls preload="metadata" src={urls[d.id]} />}
+                <div className="row" style={{ justifyContent: "space-between", marginTop: 12 }}>
+                  <span className="mono dim" style={{ fontSize: 13 }}>{size(d.bytes)}</span>
+                  {urls[d.id] && <a className="btn ghost" href={urls[d.id]} download><Icon name="download" size={16} />Download</a>}
+                </div>
+              </div>
+            )))}
           </div>
-          <div className="bar" style={{ margin: "8px 0" }}><div style={{ width: `${(job.progress ?? 0) * 100}%` }} /></div>
-          {job.error && <pre className="log bad">{job.error.split("\n")[0]}</pre>}
-          {job.log?.length > 0 && <pre className="log">{job.log.slice(-12).join("\n")}</pre>}
-        </div>
-      )}
-
-      <h2>1. Who is where</h2>
-      <p className="muted">For each camera, match the numbered faces (left to right) to people, and tick who is facing that camera.</p>
-      {cams.map((c) => {
-        const img = inspect.filter((d) => d.title === `inspect_${c.label}`).slice(-1)[0];
-        const slots = Math.max(c.person_order.length, people.length);
-        return (
-          <div className="card" key={c.id}>
-            <strong>Camera {c.label}{c.master_audio ? " (master audio)" : ""}</strong>
-            {img && urls[img.id] ? <img className="thumb" src={urls[img.id]} alt={`camera ${c.label}`} style={{ marginTop: 8 }} />
-              : <p className="muted">The face check image appears here when processing finishes.</p>}
-            <div className="grid">
-              {Array.from({ length: slots }).map((_, i) => (
-                <div key={i}>
-                  <label>Face {i + 1}</label>
-                  <select value={c.person_order[i] ?? ""} onChange={(e) => {
-                    const order = [...c.person_order]; order[i] = e.target.value;
-                    saveCam(c, { person_order: order.filter(Boolean) });
-                  }}>
-                    <option value="">—</option>
-                    {people.map((x) => <option key={x.slug} value={x.slug}>{x.name}</option>)}
-                  </select>
+        )}
+        {outputs.filter((g) => g.kind === "short").map((g) => (
+          <div className="card" key={g.kind}>
+            <div className="row" style={{ justifyContent: "space-between" }}><strong>Vertical shorts</strong><span className="badge ready">9:16 · {g.items.length} clips</span></div>
+            <div style={{ display: "grid", gap: 14, gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", marginTop: 12 }}>
+              {g.items.map((d) => (
+                <div key={d.id}>
+                  {urls[d.id] && <video className="thumb" style={{ aspectRatio: "9 / 16", objectFit: "cover" }} controls preload="metadata" src={urls[d.id]} />}
+                  <div className="row" style={{ justifyContent: "space-between", marginTop: 6, fontSize: 13 }}>
+                    <span className="muted" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "65%" }}>{d.title}</span>
+                    {urls[d.id] && <a href={urls[d.id]} download aria-label={`Download ${d.title}`}><Icon name="download" size={16} /></a>}
+                  </div>
                 </div>
               ))}
             </div>
-            <label>Facing this camera</label>
-            <div className="row">
-              {people.map((x) => (
-                <label key={x.slug} className="row" style={{ margin: 0, color: "var(--text)" }}>
-                  <input type="checkbox" style={{ width: "auto" }} checked={c.frontal.includes(x.slug)}
-                    onChange={(e) => saveCam(c, { frontal: e.target.checked ? [...c.frontal, x.slug] : c.frontal.filter((s) => s !== x.slug) })} />
-                  {x.name}
-                </label>
-              ))}
-            </div>
           </div>
-        );
-      })}
-
-      <h2>2. Angles to use</h2>
-      <div className="card">
-        {angleOptions.length === 0 && <p className="muted">Map the cameras first.</p>}
-        {angleOptions.map((a) => (
-          <label key={a.id} className="row" style={{ margin: "6px 0", color: "var(--text)" }}>
-            <input type="checkbox" style={{ width: "auto" }} checked={p.angles.includes(a.id)}
-              onChange={(e) => saveProject({ angles: e.target.checked ? [...p.angles, a.id] : p.angles.filter((x) => x !== a.id) })} />
-            {a.label}
-          </label>
         ))}
-        <p className="muted">Leave all unticked to let the studio use every angle.</p>
+        <div className="card">
+          <strong>Files</strong>
+          <table><tbody>
+            {outputs.filter((g) => !["episode", "trailer", "short"].includes(g.kind)).flatMap((g) => g.items.map((d) => (
+              <tr key={d.id}><td>{g.label}</td><td className="muted">{d.title}</td><td className="mono dim">{size(d.bytes)}</td>
+                <td style={{ textAlign: "right" }}>{urls[d.id] && <a href={urls[d.id]} download>Download</a>}</td></tr>
+            )))}
+          </tbody></table>
+        </div>
+      </>)}
+
+      <h2><span className="step">01</span>Who is where</h2>
+      <p className="muted" style={{ marginTop: -4 }}>For each camera, match the numbered faces (left to right) to people, and tick who is facing that camera.</p>
+      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))" }}>
+        {cams.map((c) => {
+          const img = inspect.filter((d) => d.title === `inspect_${c.label}`).slice(-1)[0];
+          const slots = Math.max(c.person_order.length, people.length);
+          return (
+            <div className="card" key={c.id} style={{ margin: 0 }}>
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <strong className="row" style={{ gap: 8 }}><Icon name="camera" />Camera {c.label}</strong>
+                {c.master_audio && <span className="badge processing" style={{ animation: "none" }}><Icon name="mic" size={13} />Main audio</span>}
+              </div>
+              {img && urls[img.id] ? <img className="thumb" src={urls[img.id]} alt={`Camera ${c.label} with numbered faces`} style={{ marginTop: 12 }} />
+                : <div className="thumb" style={{ marginTop: 12, aspectRatio: "16 / 9", display: "grid", placeItems: "center", color: "var(--dim)", fontSize: 13 }}>Face check image appears when processing finishes.</div>}
+              <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))" }}>
+                {Array.from({ length: slots }).map((_, i) => (
+                  <div key={i}>
+                    <label htmlFor={`f-${c.id}-${i}`}>Face {i + 1}</label>
+                    <select id={`f-${c.id}-${i}`} value={c.person_order[i] ?? ""} onChange={(e) => {
+                      const order = [...c.person_order]; order[i] = e.target.value;
+                      saveCam(c, { person_order: order.filter(Boolean) });
+                    }}>
+                      <option value="">—</option>
+                      {people.map((x) => <option key={x.slug} value={x.slug}>{x.name}</option>)}
+                    </select>
+                  </div>
+                ))}
+              </div>
+              <label>Facing this camera</label>
+              <div className="row">
+                {people.map((x) => (
+                  <label key={x.slug} className="row" style={{ margin: 0, gap: 8, color: "var(--text)" }}>
+                    <input type="checkbox" checked={c.frontal.includes(x.slug)}
+                      onChange={(e) => saveCam(c, { frontal: e.target.checked ? [...c.frontal, x.slug] : c.frontal.filter((s) => s !== x.slug) })} />
+                    {x.name}
+                  </label>
+                ))}
+              </div>
+            </div>
+          );
+        })}
       </div>
 
-      <h2>3. Cut anything out</h2>
+      <h2><span className="step">02</span>Camera angles</h2>
       <div className="card">
-        <p className="muted">Quote the first and last words of the part to remove. The cut lands in the natural pauses around them.</p>
+        {angleOptions.length === 0 && <p className="muted">Map the cameras first.</p>}
+        <div style={{ display: "grid", gap: 4, gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}>
+          {angleOptions.map((a) => (
+            <label key={a.id} className="row" style={{ margin: "6px 0", gap: 10, color: "var(--text)" }}>
+              <input type="checkbox" checked={p.angles.includes(a.id)}
+                onChange={(e) => saveProject({ angles: e.target.checked ? [...p.angles, a.id] : p.angles.filter((x) => x !== a.id) })} />
+              {a.label}
+            </label>
+          ))}
+        </div>
+        <p className="dim" style={{ marginBottom: 0, fontSize: 13 }}>Leave all unticked to let ShowRunner AI use every angle.</p>
+      </div>
+
+      <h2><span className="step">03</span>Cut anything out</h2>
+      <div className="card">
+        <p className="muted" style={{ marginTop: 0 }}>Quote the first and last words of the part to remove. The cut lands in the natural pauses around them.</p>
         {p.removals.map((r: Removal, i: number) => (
-          <div className="row" key={i} style={{ marginBottom: 8 }}>
-            <input style={{ flex: 1 }} value={r.phrase_start ?? ""} placeholder="Starts with…" onChange={(e) => setP({ ...p, removals: p.removals.map((x, j) => j === i ? { ...x, phrase_start: e.target.value } : x) })} />
-            <input style={{ flex: 1 }} value={r.phrase_end ?? ""} placeholder="…ends with" onChange={(e) => setP({ ...p, removals: p.removals.map((x, j) => j === i ? { ...x, phrase_end: e.target.value } : x) })} />
+          <div className="row" key={i} style={{ marginBottom: 10 }}>
+            <Icon name="scissors" />
+            <input aria-label="Cut starts with" style={{ flex: "1 1 200px", width: "auto" }} value={r.phrase_start ?? ""} placeholder="Starts with…" onChange={(e) => setP({ ...p, removals: p.removals.map((x, j) => j === i ? { ...x, phrase_start: e.target.value } : x) })} />
+            <input aria-label="Cut ends with" style={{ flex: "1 1 200px", width: "auto" }} value={r.phrase_end ?? ""} placeholder="…ends with" onChange={(e) => setP({ ...p, removals: p.removals.map((x, j) => j === i ? { ...x, phrase_end: e.target.value } : x) })} />
             <button className="ghost" onClick={() => saveProject({ removals: p.removals.filter((_, j) => j !== i) })}>Remove</button>
           </div>
         ))}
         <div className="row">
-          <button className="ghost" onClick={() => setP({ ...p, removals: [...p.removals, { phrase_start: "", phrase_end: "" }] })}>Add a cut</button>
+          <button className="ghost" onClick={() => setP({ ...p, removals: [...p.removals, { phrase_start: "", phrase_end: "" }] })}><Icon name="plus" size={16} />Add a cut</button>
           <button className="ghost" onClick={() => saveProject({ removals: p.removals.filter((r) => r.phrase_start && r.phrase_end) })}>Save cuts</button>
           <span className="ok">{saved}</span>
         </div>
       </div>
 
-      <h2>4. Edit</h2>
+      <h2><span className="step">04</span>AI edit</h2>
       <div className="card">
-        <div className="row" style={{ marginBottom: 12 }}>
-          <label style={{ margin: 0 }}>Episode quality</label>
-          <select style={{ width: 220 }} value={String(p.outputs?.resolution ?? 1080)}
-            onChange={(e) => saveProject({ outputs: { ...p.outputs, resolution: +e.target.value } })}>
-            <option value="1080">1080p (faster, smaller files)</option>
-            <option value="2160">4K (needs 4K cameras)</option>
-          </select>
-          <label style={{ margin: 0 }}>Microphones</label>
-          <select style={{ width: 260 }} value={String(p.outputs?.audio_mix ?? "auto")}
-            onChange={(e) => saveProject({ outputs: { ...p.outputs, audio_mix: e.target.value } })}>
-            <option value="auto">Combine camera mics (closest mic per speaker)</option>
-            <option value="master">Master-audio camera only</option>
-          </select>
+        <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))" }}>
+          <div>
+            <label htmlFor="quality">Episode quality</label>
+            <select id="quality" value={String(p.outputs?.resolution ?? 1080)}
+              onChange={(e) => saveProject({ outputs: { ...p.outputs, resolution: +e.target.value } })}>
+              <option value="1080">1080p (faster, smaller files)</option>
+              <option value="2160">4K (needs 4K cameras)</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="mics">Microphones</label>
+            <select id="mics" value={String(p.outputs?.audio_mix ?? "auto")}
+              onChange={(e) => saveProject({ outputs: { ...p.outputs, audio_mix: e.target.value } })}>
+              <option value="auto">Combine camera mics (closest mic per speaker)</option>
+              <option value="master">Main-audio camera only</option>
+            </select>
+          </div>
         </div>
-        <p className="muted" style={{ marginTop: 0 }}>Changing these after an edit: use “Re-edit with new settings”.</p>
-        <div className="row">
-          <label style={{ margin: 0 }}>Preview from minute</label>
-          <input type="number" style={{ width: 90 }} value={preview.start} onChange={(e) => setPreview({ ...preview, start: +e.target.value })} />
-          <label style={{ margin: 0 }}>to</label>
-          <input type="number" style={{ width: 90 }} value={preview.end} onChange={(e) => setPreview({ ...preview, end: +e.target.value })} />
+        <p className="dim" style={{ fontSize: 13 }}>Changed these after an edit? Use “Re-edit with new settings”.</p>
+        <div className="row" style={{ padding: "14px 0", borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)" }}>
+          <span className="muted">Preview from minute</span>
+          <input aria-label="Preview start minute" type="number" className="mono" style={{ width: 90 }} value={preview.start} onChange={(e) => setPreview({ ...preview, start: +e.target.value })} />
+          <span className="muted">to</span>
+          <input aria-label="Preview end minute" type="number" className="mono" style={{ width: 90 }} value={preview.end} onChange={(e) => setPreview({ ...preview, end: +e.target.value })} />
           <button className="ghost" disabled={!mapped || gone} onClick={() => queue("preview", { start: preview.start * 60, end: preview.end * 60, only: ["episode", "trailer"] })}>Make preview</button>
         </div>
-        <div className="row" style={{ marginTop: 12 }}>
-          <button disabled={!mapped || gone} onClick={() => queue("full")}>Edit full episode</button>
+        <div className="row" style={{ marginTop: 16 }}>
+          <button disabled={!mapped || gone} onClick={() => queue("full")}><Icon name="spark" size={16} />Edit full episode</button>
           <button className="ghost" disabled={!mapped || gone} onClick={() => queue("redo", { stage: "edit" })}>Re-edit with new settings</button>
-          <button className="ghost" disabled={gone} onClick={() => queue("inspect")}>Re-check faces</button>
+          <button className="quiet" disabled={gone} onClick={() => queue("inspect")}>Re-check faces</button>
         </div>
       </div>
-
-      <h2>5. Downloads</h2>
-      {Object.entries(KIND_LABEL).filter(([k]) => k !== "inspect").map(([kind, label]) => {
-        const items = dels.filter((d) => d.kind === kind);
-        if (!items.length) return null;
-        return (
-          <div className="card" key={kind}>
-            <strong>{label}</strong>
-            {(kind === "trailer" || kind === "short") && <div className="grid" style={{ marginTop: 8 }}>
-              {items.map((d) => urls[d.id] && <video key={d.id} className="thumb" controls preload="metadata" src={urls[d.id]} />)}
-            </div>}
-            <table><tbody>
-              {items.map((d) => (
-                <tr key={d.id}><td>{d.title}</td><td className="muted">{d.bytes ? `${(d.bytes / 1e6).toFixed(0)} MB` : ""}</td>
-                  <td>{urls[d.id] && <a href={urls[d.id]} download>Download</a>}</td></tr>
-              ))}
-            </tbody></table>
-          </div>
-        );
-      })}
     </>
   );
 }

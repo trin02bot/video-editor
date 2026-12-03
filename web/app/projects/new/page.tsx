@@ -72,10 +72,10 @@ export default function NewProject() {
   return (
     <>
       <div className="eyebrow">New project</div>
-      <h1>Upload your show</h1>
+      <h1>Upload your <em>show.</em></h1>
       <p className="muted" style={{ marginTop: 0 }}>Add every camera angle. ShowRunner AI syncs the cameras and sound, cuts the episode, and builds your trailer, clips and captions.</p>
 
-      <h2><span className="step">01</span>Episode details</h2>
+      <h2><span className="step">01</span>Episode <em>details.</em></h2>
       <div className="card">
         <label htmlFor="ep-name">Episode name</label>
         <input id="ep-name" value={f.name} onChange={set("name")} placeholder="Episode 4 – Jane & John Doe" />
@@ -86,7 +86,7 @@ export default function NewProject() {
         </div>
       </div>
 
-      <h2><span className="step">02</span>Brand kit</h2>
+      <h2><span className="step">02</span>Brand <em>kit.</em></h2>
       <div className="card">
         <label htmlFor="kit">Show branding</label>
         <select id="kit" value={f.kit} onChange={set("kit")}>
@@ -105,7 +105,7 @@ export default function NewProject() {
         </div>}
       </div>
 
-      <h2><span className="step">03</span>People on camera</h2>
+      <h2><span className="step">03</span>People on <em>camera.</em></h2>
       <div className="card">
         {people.map((p, i) => (
           <div className="row" key={i} style={{ marginBottom: 10 }}>
@@ -119,14 +119,14 @@ export default function NewProject() {
         <button className="ghost" onClick={() => setPeople([...people, { name: "", role: "guest" }])}><Icon name="plus" size={16} />Add person</button>
       </div>
 
-      <h2><span className="step">04</span>Camera angles</h2>
+      <h2><span className="step">04</span>Camera <em>angles.</em></h2>
       <p className="muted" style={{ marginTop: -4 }}>Pick the camera that recorded the main audio. If a camera split a long recording into several files, drop them all in, in order. Files up to 500 GB each.</p>
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))" }}>
         {cams.map((c, i) => (
           <div className="card" key={c.label} style={{ margin: 0 }}>
             <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
               <strong className="row" style={{ gap: 8 }}><Icon name="camera" />Camera {c.label}</strong>
-              <label className="row" style={{ margin: 0, gap: 8, color: c.master ? "var(--cyan)" : "var(--muted)" }}>
+              <label className="row" style={{ margin: 0, gap: 8, color: c.master ? "#7DB8FF" : "var(--muted)" }}>
                 <input type="radio" name="master" checked={c.master} onChange={() => setCams(cams.map((x, j) => ({ ...x, master: j === i })))} />
                 <Icon name="mic" size={16} />Main audio
               </label>

@@ -24,10 +24,10 @@ export default function Login() {
       <div className="wave" aria-hidden="true" style={{ height: 34 }}>
         {Array.from({ length: 24 }).map((_, i) => <i key={i} style={{ height: `${30 + ((i * 37) % 70)}%` }} />)}
       </div>
-      <form className="card" onSubmit={go} style={{ width: "100%", maxWidth: 420, padding: 28 }}>
-        <div className="eyebrow">{mode === "in" ? "Control room access" : "New studio"}</div>
-        <h1 style={{ fontSize: 26 }}>{mode === "in" ? "Sign in to ShowRunner AI" : "Create your studio"}</h1>
-        <p className="muted" style={{ marginTop: 0 }}>Upload your cameras. AI syncs, cuts and delivers the show.</p>
+      <form className="card" onSubmit={go} style={{ width: "100%", maxWidth: 440, padding: 32, borderRadius: 28 }}>
+        <div className="eyebrow">{mode === "in" ? "Sign in" : "New account"}</div>
+        <h1 style={{ fontSize: 34 }}>{mode === "in" ? <>Welcome <em>back.</em></> : <>Create your <em>studio.</em></>}</h1>
+        <p className="muted" style={{ marginTop: 0 }}>Video editing, engineered. Upload your cameras; ShowRunner AI syncs, cuts and delivers the show.</p>
         <label htmlFor="email">Email</label>
         <input id="email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
         <label htmlFor="password">Password</label>

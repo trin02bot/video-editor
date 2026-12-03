@@ -55,8 +55,8 @@ export default function Dashboard() {
     <>
       <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-end" }}>
         <div>
-          <div className="eyebrow">Mission control</div>
-          <h1>Welcome back{name ? `, ${name}` : ""}</h1>
+          <div className="eyebrow">Dashboard</div>
+          <h1>Welcome back{name ? <>, <em>{name}.</em></> : "."}</h1>
           <p className="muted" style={{ margin: 0 }}>Your shows, from raw footage to finished episodes.</p>
         </div>
         <a className="btn" href="/projects/new"><Icon name="plus" />New project</a>
@@ -71,22 +71,22 @@ export default function Dashboard() {
         </div>
         <div className="card" style={{ margin: 0 }}>
           <div className="muted">Projects</div>
-          <div className="mono" style={{ fontSize: 30, marginTop: 4 }}>{projects.length}</div>
+          <div className="stat">{projects.length}</div>
         </div>
         <div className="card" style={{ margin: 0 }}>
           <div className="muted">Processing now</div>
           <div className="row" style={{ marginTop: 4 }}>
-            <span className="mono" style={{ fontSize: 30 }}>{active}</span>
+            <span className="stat" style={{ margin: 0 }}>{active}</span>
             {active > 0 && <span className="wave" aria-hidden="true">{Array.from({ length: 8 }).map((_, i) => <i key={i} />)}</span>}
           </div>
         </div>
         <div className="card" style={{ margin: 0 }}>
           <div className="muted">Ready to download</div>
-          <div className="mono" style={{ fontSize: 30, marginTop: 4, color: "var(--ok)" }}>{ready}</div>
+          <div className="stat" style={{ color: "var(--ok)" }}>{ready}</div>
         </div>
       </div>
 
-      <h2>Recent projects</h2>
+      <h2>Recent <em>projects.</em></h2>
       {projects.length === 0 && (
         <div className="card" style={{ textAlign: "center", padding: 40 }}>
           <p className="muted">No projects yet. Upload your camera files and ShowRunner AI edits the episode for you.</p>
@@ -98,14 +98,14 @@ export default function Dashboard() {
           const st = projectStatus(p.status, jobs[p.id]);
           return (
             <a key={p.id} href={`/projects/${p.id}`} className="card" style={{ margin: 0, padding: 0, overflow: "hidden" }}>
-              <div style={{ position: "relative", aspectRatio: "16 / 9", background: "linear-gradient(135deg, #0b2140, #041021)", borderBottom: "1px solid var(--line)" }}>
+              <div style={{ position: "relative", aspectRatio: "16 / 9", background: "radial-gradient(120% 90% at 50% 0%, rgba(47,139,255,.18), #07090f)", borderBottom: "1px solid var(--line)" }}>
                 {thumbs[p.id]
                   ? <img src={thumbs[p.id]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", opacity: 0.85 }} />
                   : <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "var(--dim)" }}><Icon name="film" size={34} /></div>}
                 <span className={`badge ${st.cls}`} style={{ position: "absolute", top: 10, left: 10 }}>{st.label}</span>
               </div>
               <div style={{ padding: "14px 16px 16px" }}>
-                <div style={{ fontWeight: 600, fontFamily: "var(--f-head)" }}>{p.name}</div>
+                <div style={{ fontWeight: 600, fontFamily: "var(--f-head)", fontSize: 17, letterSpacing: "-0.02em" }}>{p.name}</div>
                 <div className="muted" style={{ fontSize: 13 }}>{[p.episode_label, p.guest_line].filter(Boolean).join(" · ") || " "}</div>
                 {jobs[p.id] && ["queued", "running"].includes(jobs[p.id].status) && (
                   <div className="bar" style={{ marginTop: 10 }}><div style={{ width: `${(jobs[p.id].progress ?? 0) * 100}%` }} /></div>

@@ -123,7 +123,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
       </div>
 
       {outputs.length > 0 && (<>
-        <h2><Icon name="film" />Clips & deliverables</h2>
+        <h2>Clips & <em>deliverables.</em></h2>
         {outputs.filter((g) => g.kind === "episode" || g.kind === "trailer").length > 0 && (
           <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))" }}>
             {outputs.filter((g) => g.kind === "episode" || g.kind === "trailer").flatMap((g) => g.items.slice(-1).map((d) => (
@@ -167,7 +167,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         </div>
       </>)}
 
-      <h2><span className="step">01</span>Who is where</h2>
+      <h2><span className="step">01</span>Who is <em>where.</em></h2>
       <p className="muted" style={{ marginTop: -4 }}>For each camera, match the numbered faces (left to right) to people, and tick who is facing that camera.</p>
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))" }}>
         {cams.map((c) => {
@@ -177,7 +177,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
             <div className="card" key={c.id} style={{ margin: 0 }}>
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <strong className="row" style={{ gap: 8 }}><Icon name="camera" />Camera {c.label}</strong>
-                {c.master_audio && <span className="badge processing" style={{ animation: "none" }}><Icon name="mic" size={13} />Main audio</span>}
+                {c.master_audio && <span className="badge uploading"><Icon name="mic" size={13} />Main audio</span>}
               </div>
               {img && urls[img.id] ? <img className="thumb" src={urls[img.id]} alt={`Camera ${c.label} with numbered faces`} style={{ marginTop: 12 }} />
                 : <div className="thumb" style={{ marginTop: 12, aspectRatio: "16 / 9", display: "grid", placeItems: "center", color: "var(--dim)", fontSize: 13 }}>Face check image appears when processing finishes.</div>}
@@ -210,7 +210,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         })}
       </div>
 
-      <h2><span className="step">02</span>Camera angles</h2>
+      <h2><span className="step">02</span>Camera <em>angles.</em></h2>
       <div className="card">
         {angleOptions.length === 0 && <p className="muted">Map the cameras first.</p>}
         <div style={{ display: "grid", gap: 4, gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}>
@@ -225,7 +225,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         <p className="dim" style={{ marginBottom: 0, fontSize: 13 }}>Leave all unticked to let ShowRunner AI use every angle.</p>
       </div>
 
-      <h2><span className="step">03</span>Cut anything out</h2>
+      <h2><span className="step">03</span>Cut anything <em>out.</em></h2>
       <div className="card">
         <p className="muted" style={{ marginTop: 0 }}>Quote the first and last words of the part to remove. The cut lands in the natural pauses around them.</p>
         {p.removals.map((r: Removal, i: number) => (
@@ -243,7 +243,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         </div>
       </div>
 
-      <h2><span className="step">04</span>AI edit</h2>
+      <h2><span className="step">04</span>The AI <em>edit.</em></h2>
       <div className="card">
         <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))" }}>
           <div>

@@ -20,7 +20,7 @@ from pathlib import Path
 import httpx
 import yaml
 
-from . import cli, config, pipeline
+from . import cleanup, cli, config, pipeline
 
 URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
 KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
@@ -148,6 +148,11 @@ def publish(job, proj, outputs: dict):
 
 
 def handle(job):
+    if (select("projects", id=job["project_id"]) or [{}])[0].get("footage_deleted_at"):
+        update("jobs", job["id"], status="failed", finished_at="now()",
+               error="The raw footage for this episode was deleted after delivery, so it can't be edited again. "
+                     "Create a new episode and upload the footage to re-edit.")
+        return
     pdir = DATA / job["project_id"]; pdir.mkdir(parents=True, exist_ok=True)
     proj = config.load(project_yaml(job, pdir))
     params = job.get("params") or {}
@@ -173,6 +178,8 @@ def handle(job):
         publish(job, proj, outputs)
         update("jobs", job["id"], status="done", progress=1.0, finished_at="now()")
         update("projects", job["project_id"], status="review")
+        if job["kind"] in ("full", "redo"):            # delivered: start the raw-footage deletion countdown
+            cleanup.schedule(job["project_id"], http)
     except Exception as e:
         update("jobs", job["id"], status="failed", error=f"{e}\n{traceback.format_exc()[-3000:]}", finished_at="now()")
         update("projects", job["project_id"], status="failed")

@@ -47,7 +47,8 @@ gpu_image = (
     # add_local_dir (not add_local_python_source) so the bundled fonts ship with the code
     .add_local_dir(HERE / "studio", "/root/studio")
 )
-light_image = modal.Image.debian_slim(python_version="3.11").pip_install("httpx>=0.27")
+light_image = (modal.Image.debian_slim(python_version="3.11").pip_install("httpx>=0.27")
+               .env({"STUDIO_DATA": "/data"}).add_local_dir(HERE / "studio", "/root/studio"))
 
 secrets = [modal.Secret.from_name("studio-secrets")]
 data = modal.Volume.from_name("studio-data", create_if_missing=True)
@@ -93,6 +94,16 @@ def dispatch():
     state["last_spawn"] = time.time()
     process.spawn()
     print(f"{queued} queued job(s): started a GPU worker")
+
+
+@app.function(image=light_image, secrets=secrets, volumes={"/data": data}, schedule=modal.Period(hours=1), timeout=30 * 60)
+def cleanup():
+    """Delete raw footage that is due (FOOTAGE_KEEP_DAYS after delivery, or 'now' from the app)."""
+    from pathlib import Path
+
+    from studio import cleanup as c
+    if c.run(Path("/data")):
+        data.commit()
 
 
 @app.local_entrypoint()

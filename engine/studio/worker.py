@@ -109,6 +109,7 @@ def project_yaml(job, pdir: Path) -> Path:
                   "episode_label": p.get("episode_label", ""), "guest_line": p.get("guest_line", ""),
                   "guest_subline": p.get("guest_subline", "")},
         "edit": {"angles": p.get("angles") or [], "removals": p.get("removals") or []},
+        "audio": {"mix": out.get("audio_mix", "auto")},
         "outputs": {k: v for k, v in out.items() if k in config.Outputs.__dataclass_fields__},
     }
     f = pdir / "project.yaml"; f.write_text(yaml.safe_dump(cfg, sort_keys=False))

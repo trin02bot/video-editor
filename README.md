@@ -9,7 +9,7 @@ Built from the workflow used to produce **The True Village of Pro Athletes, Epis
 
 | Deliverable | Details |
 |---|---|
-| **Full episode** (1080p MP4) | Every camera synced to the master audio (drift-corrected); automatic multicam cutting that follows who is talking; framing rules (a close-up never shows half of another person's head); removals by quoting what was said; camera color matching; guests leveled to the host; -16 LUFS |
+| **Full episode** (1080p or 4K MP4, up to 3+ hours) | Every camera synced to the master audio (drift-corrected); automatic multicam cutting that follows who is talking; framing rules (a close-up never shows half of another person's head); removals by quoting what was said; camera color matching; guests leveled to the host; camera mics combined (each speaker on the mic closest to them); cameras that split long recordings into several files; -16 LUFS |
 | **Clean-joining parts** | ~5-minute `.mov` parts that start on camera changes, with sample-exact PCM audio, so they rejoin in CapCut/Premiere with no gaps |
 | **Trailer / cold open** | 8-9 lines in a tension → advice → emotion arc, animated keywords (bold sans + italic serif + accent color), push-ins, branded title card, original generated cinematic score that ducks under the voices |
 | **Vertical shorts** | AI-picked moments, one continuous take each, speaker-following 9:16 framing, headline box + clean captions (Mel Robbins style), -14 LUFS |

@@ -32,16 +32,19 @@ def run(proj: Project, log=print) -> dict:
         return json.loads(out.read_text())
     aud = proj.work_dir / "audio"; aud.mkdir(exist_ok=True)
     m = proj.master
-    if len(m.files) != 1:
-        raise ValueError("the master-audio camera must be a single file")
-    m16 = media.extract_audio(m.files[0], aud / "master16.wav")
+    # A long recording the camera split into several files: one continuous master track, each file placed
+    # on the camera's own (gapless) video timeline - see media.split_starts.
+    m16, starts, lens = media.extract_audio_joined(m.files, aud / "master16.wav")
     _, M16 = media.read_wav(m16)
     M4 = ss.resample_poly(M16, 1, 4)
-    res: dict = {"master": {"file": m.files[0], "duration": media.probe(m.files[0])["duration"]}, "files": {}}
+    res: dict = {"master": {"file": m.files[0], "files": m.files, "duration": len(M16) / 16000.0}, "files": {}}
+    for k, f in enumerate(m.files):
+        res["files"][f] = {"camera": m.id, "offset": float(starts[k]), "slope": 0.0, "duration": lens[k] / 16000.0, "residual_ms": 0.0}
+    if len(m.files) > 1:
+        log(f"sync: master camera {m.id} has {len(m.files)} files, joined into {len(M16)/16000/60:.1f} min")
     for cam in proj.cameras:
         for f in cam.files:
             if cam.master_audio:
-                res["files"][f] = {"camera": cam.id, "offset": 0.0, "slope": 0.0, "duration": media.probe(f)["duration"], "residual_ms": 0.0}
                 continue
             log(f"sync: {Path(f).name}")
             b16 = media.extract_audio(f, aud / (Path(f).stem + "_16.wav"))

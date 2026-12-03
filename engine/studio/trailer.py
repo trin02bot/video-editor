@@ -91,7 +91,7 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
         for s in opts["primary"] + opts["alts"] + [a for a in proj.edit.angles if a.endswith(":wide")]:
             if s == prev_shot or not file_at(sync, s.split(":")[0], t0, t1):
                 continue
-            crop = framing.crop(proj, fc, s, t0, t1)
+            crop = framing.crop(proj, fc, s, t0, t1, out_w=1920)
             if crop:
                 shot = s; break
         if not shot:

@@ -60,8 +60,9 @@ def _lead(fc, proj, cam, pid, t0, t1) -> float:
     return 0.42 if m[0] < np.mean(others) else 0.58
 
 
-def crop(proj: Project, fc: dict, shot: str, t0: float, t1: float) -> list[int] | None:
-    """16:9 crop [x, y, w, h] in source pixels, or None if the shot can't be framed cleanly here."""
+def crop(proj: Project, fc: dict, shot: str, t0: float, t1: float, out_w: int | None = None) -> list[int] | None:
+    """16:9 crop [x, y, w, h] in source pixels, or None if the shot can't be framed cleanly here.
+    out_w: output width the crop is scaled to (default: the episode's); limits enlargement to 1.75x."""
     cam, kind, ppl = parse(shot)
     W, H = _src(proj, cam)
     if kind == "wide":
@@ -69,7 +70,7 @@ def crop(proj: Project, fc: dict, shot: str, t0: float, t1: float) -> list[int] 
     pos = [F.median_pos(fc, cam, p, t0, t1) for p in ppl]
     if any(m is None or sd > 0.03 for m, sd in pos):
         return None                      # person not found, or camera moved during the shot
-    min_w = 1920 / 1.75
+    min_w = (out_w or proj.out_size[0]) / 1.75
     if kind == "single":
         m = pos[0][0]; cx, cy, fw = m[0] * W, m[1] * H, m[2] * W
         want = float(np.clip(fw * 7.5, min_w, W))

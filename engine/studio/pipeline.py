@@ -34,7 +34,7 @@ class Status:
 
 def invalidate(proj: Project, stage: str) -> None:
     """Drop cached results from `stage` onward."""
-    names = {"edit": ["edl.json"], "audio": ["audio/master_final.wav", "audio/master_leveled_pre.wav"],
+    names = {"edit": ["edl.json"], "audio": ["audio/master_final.wav", "audio/master_leveled_pre.wav", "audio/mixed48.wav"],
              "episode": ["episode"], "trailer": ["trailer"], "shorts": ["shorts.json"] + [f"short{i:02d}" for i in range(1, 51)],
              "speakers": ["speakers.npy"], "faces": [f"faces_{c.id}.npz" for c in proj.cameras],
              "transcribe": ["transcript.json"], "sync": ["sync.json"], "color": ["color.json"]}
@@ -47,8 +47,24 @@ def invalidate(proj: Project, stage: str) -> None:
                 p.unlink()
 
 
+def _settings_changed(proj: Project, log) -> None:
+    """Drop caches whose inputs changed since the last run (output size changes every crop; mic mode the audio)."""
+    f = proj.work_dir / "settings.json"
+    now = {"size": list(proj.out_size), "mix": proj.audio.mix}
+    old = json.loads(f.read_text()) if f.exists() else now
+    if old.get("size") != now["size"]:
+        log(f"settings: output size {old.get('size')} -> {now['size']}, re-editing"); invalidate(proj, "edit")
+    elif old.get("mix") != now["mix"]:
+        log(f"settings: microphones {old.get('mix')} -> {now['mix']}, redoing audio"); invalidate(proj, "audio")
+    f.write_text(json.dumps(now))
+
+
 def run(proj: Project, only: list[str] | None = None) -> dict:
     S = Status(proj); want = lambda s: only is None or s in only
+    _settings_changed(proj, S.log)
+    W, Hh = proj.out_size
+    if int(proj.outputs.resolution) >= 2160 and W < 3840:
+        S.log("episode: 4K requested but not every camera recorded 4K - delivering 1080p")
     S.stage("sync"); sy = sync.run(proj, S.log)
     S.stage("transcribe"); segs = transcribe.run(proj, S.log)
     S.stage("faces"); fc = faces.run(proj, sy, S.log)
@@ -61,13 +77,13 @@ def run(proj: Project, only: list[str] | None = None) -> dict:
     edl_tl, keep = multicam.apply_removals(proj, fc, edl, removals, sy)
     (proj.work_dir / "edl_timeline.json").write_text(json.dumps({"edl": edl_tl, "keep": keep}))
     S.stage("color"); gains = render.color_match(proj, sy, S.log)
-    S.stage("audio"); final_master = audio.level(proj, path, segs, S.log)
+    S.stage("audio"); final_master = audio.level(proj, path, segs, S.log, src=audio.mix_cameras(proj, sy, path, segs, S.log))
     ep_dir = proj.work_dir / "episode"; ep_dir.mkdir(exist_ok=True)
     tl_audio = audio.timeline(final_master, keep, ep_dir / "audio.wav")
     out = {}
     if want("episode") and proj.outputs.full_episode:
         S.stage("episode")
-        files = render.render_segments(proj, sy, gains, edl_tl, ep_dir / "seg",
+        files = render.render_segments(proj, sy, gains, edl_tl, ep_dir / "seg", W, Hh,
                                        progress=lambda p: (S.d.update(progress=(STAGES.index("episode") + p) / len(STAGES)), S.save()))
         video = render.concat(files, ep_dir / "video.mp4")
         f = render.mux(video, tl_audio, proj.out_dir / f"{proj.name}.mp4", title=f"{proj.brand.show_name} {proj.brand.episode_label}".strip())

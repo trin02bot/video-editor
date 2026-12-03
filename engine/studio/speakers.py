@@ -21,6 +21,23 @@ from .config import Project
 R = F.RATE
 
 
+def _yin(x: np.ndarray, frame_length: int = 1024, hop: int = 160) -> np.ndarray:
+    """librosa.yin (centered) computed in 5-minute chunks: identical result, a fraction of the memory
+    (whole-file yin on a 3-hour episode would need ~25 GB)."""
+    import librosa
+    pad = frame_length // 2
+    xp = np.pad(x, pad, mode="constant")
+    nfr = 1 + len(x) // hop
+    out = np.empty(nfr, np.float64); step = 300 * 16000 // hop
+    for a in range(0, nfr, step):
+        b = min(nfr, a + step)
+        seg = xp[a * hop:(b - 1) * hop + frame_length]
+        if len(seg) < (b - 1 - a) * hop + frame_length:
+            seg = np.pad(seg, (0, (b - 1 - a) * hop + frame_length - len(seg)))
+        out[a:b] = librosa.yin(seg, fmin=70, fmax=400, sr=16000, frame_length=frame_length, hop_length=hop, center=False)[:b - a]
+    return out
+
+
 def run(proj: Project, fc: dict, segs: list[dict], sync: dict, log=print) -> np.ndarray:
     out = proj.work_dir / "speakers.npy"
     if out.exists():
@@ -45,7 +62,7 @@ def run(proj: Project, fc: dict, segs: list[dict], sync: dict, log=print) -> np.
     _, x = media.read_wav(proj.work_dir / "audio" / "master16.wav")
     hop = 160
     mf = librosa.feature.mfcc(y=x, sr=16000, n_mfcc=20, n_fft=512, hop_length=hop, n_mels=40)
-    f0 = librosa.yin(x, fmin=70, fmax=400, sr=16000, frame_length=1024, hop_length=hop)
+    f0 = _yin(x, 1024, hop)
     rms = librosa.feature.rms(y=x, frame_length=512, hop_length=hop)[0]
 
     def pool(a):

@@ -1,33 +1,46 @@
 "use client";
 import { useState } from "react";
 import { supabase } from "@/lib/supabase";
+import Logo from "@/components/Logo";
+import { Powered } from "@/components/AppShell";
 
 export default function Login() {
   const [email, setEmail] = useState(""); const [password, setPassword] = useState("");
   const [mode, setMode] = useState<"in" | "up">("in"); const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
   async function go(e: React.FormEvent) {
-    e.preventDefault(); setMsg("");
+    e.preventDefault(); setMsg(""); setBusy(true);
     const res = mode === "in"
       ? await supabase.auth.signInWithPassword({ email, password })
       : await supabase.auth.signUp({ email, password, options: { emailRedirectTo: `${location.origin}/` } });
+    setBusy(false);
     if (res.error) return setMsg(res.error.message);
     if (mode === "up" && !res.data.session) return setMsg("Check your email to confirm your account.");
     location.href = "/";
   }
   return (
-    <div style={{ maxWidth: 420, margin: "40px auto" }}>
-      <h1>{mode === "in" ? "Sign in" : "Create your studio"}</h1>
-      <form className="card" onSubmit={go}>
-        <label>Email</label><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-        <label>Password</label><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} />
-        <div className="row" style={{ marginTop: 16, justifyContent: "space-between" }}>
-          <button type="submit">{mode === "in" ? "Sign in" : "Create account"}</button>
-          <a href="#" onClick={(e) => { e.preventDefault(); setMode(mode === "in" ? "up" : "in"); }}>
+    <div style={{ width: "100%", minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "40px 16px", gap: 28 }}>
+      <Logo size={40} />
+      <div className="wave" aria-hidden="true" style={{ height: 34 }}>
+        {Array.from({ length: 24 }).map((_, i) => <i key={i} style={{ height: `${30 + ((i * 37) % 70)}%` }} />)}
+      </div>
+      <form className="card" onSubmit={go} style={{ width: "100%", maxWidth: 420, padding: 28 }}>
+        <div className="eyebrow">{mode === "in" ? "Control room access" : "New studio"}</div>
+        <h1 style={{ fontSize: 26 }}>{mode === "in" ? "Sign in to ShowRunner AI" : "Create your studio"}</h1>
+        <p className="muted" style={{ marginTop: 0 }}>Upload your cameras. AI syncs, cuts and delivers the show.</p>
+        <label htmlFor="email">Email</label>
+        <input id="email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+        <label htmlFor="password">Password</label>
+        <input id="password" type="password" autoComplete={mode === "in" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} />
+        <button type="submit" disabled={busy} style={{ width: "100%", marginTop: 22 }}>{busy ? "One moment…" : mode === "in" ? "Sign in" : "Create account"}</button>
+        <div style={{ marginTop: 16, textAlign: "center" }}>
+          <a href="#" onClick={(e) => { e.preventDefault(); setMode(mode === "in" ? "up" : "in"); setMsg(""); }}>
             {mode === "in" ? "New here? Create an account" : "Have an account? Sign in"}
           </a>
         </div>
-        {msg && <p className="bad">{msg}</p>}
+        {msg && <p className={msg.startsWith("Check") ? "ok" : "bad"} role="alert">{msg}</p>}
       </form>
+      <Powered />
     </div>
   );
 }

@@ -1,0 +1,24 @@
+import type { Job } from "./types";
+
+/** One visual status per project stage: Uploading, Setup, Syncing, Analyzing, Editing, Rendering, Ready, Error. */
+const STAGE_LABEL: Record<string, string> = {
+  sync: "Syncing", transcribe: "Transcribing", faces: "Tracking faces", speakers: "Finding speakers", edit: "Editing",
+  color: "Color matching", audio: "Mixing audio", episode: "Rendering", parts: "Rendering", transcript: "Captions",
+  trailer: "Building trailer", shorts: "Cutting shorts", post_captions: "Writing captions",
+};
+export function projectStatus(status: string, job?: Job | null): { label: string; cls: string } {
+  if (job && (job.status === "queued" || job.status === "running")) {
+    if (job.kind === "inspect") return { label: "Detecting faces", cls: "processing" };
+    if (job.status === "queued") return { label: "Queued", cls: "processing" };
+    return { label: STAGE_LABEL[job.stage ?? ""] ?? "Editing", cls: "processing" };
+  }
+  if (job?.status === "failed" || status === "failed") return { label: "Error", cls: "error" };
+  switch (status) {
+    case "uploading": return { label: "Uploading", cls: "uploading" };
+    case "processing": return { label: "Editing", cls: "processing" };
+    case "review": case "done": return { label: "Ready", cls: "ready" };
+    default: return { label: "Setup", cls: "idle" };
+  }
+}
+export { STAGE_LABEL };
+export const gb = (b: number) => (b / 1e9 >= 10 ? (b / 1e9).toFixed(0) : (b / 1e9).toFixed(1)) + " GB";

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { uploadResumable } from "@/lib/upload";
 import { useAuth } from "@/components/useAuth";
+import Icon from "@/components/Icon";
 import type { BrandKit } from "@/lib/types";
 
 type P = { name: string; role: "host" | "guest" };
@@ -18,6 +19,7 @@ export default function NewProject() {
   const [cams, setCams] = useState<C[]>([{ label: "A", master: true, files: [] }, { label: "B", master: false, files: [] }]);
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false); const [err, setErr] = useState("");
+  const [over, setOver] = useState<string | null>(null);
 
   useEffect(() => {
     if (!uid) return;
@@ -66,68 +68,99 @@ export default function NewProject() {
 
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const ready = f.name && cams.every((c) => c.files.length) && cams.filter((c) => c.master).length === 1 && people.some((p) => p.role === "host");
+  const total = cams.reduce((n, c) => n + c.files.reduce((m, x) => m + x.size, 0), 0);
   return (
     <>
-      <h1>New episode</h1>
+      <div className="eyebrow">New project</div>
+      <h1>Upload your show</h1>
+      <p className="muted" style={{ marginTop: 0 }}>Add every camera angle. ShowRunner AI syncs the cameras and sound, cuts the episode, and builds your trailer, clips and captions.</p>
+
+      <h2><span className="step">01</span>Episode details</h2>
       <div className="card">
-        <label>Episode name</label><input value={f.name} onChange={set("name")} placeholder="Episode 4 – Jane & John Doe" />
+        <label htmlFor="ep-name">Episode name</label>
+        <input id="ep-name" value={f.name} onChange={set("name")} placeholder="Episode 4 – Jane & John Doe" />
         <div className="grid">
-          <div><label>Episode label</label><input value={f.episode_label} onChange={set("episode_label")} placeholder="Episode 4" /></div>
-          <div><label>Guest line (title card)</label><input value={f.guest_line} onChange={set("guest_line")} placeholder="Jane & John Doe" /></div>
-          <div><label>Guest subline</label><input value={f.guest_subline} onChange={set("guest_subline")} placeholder="Parents of …" /></div>
+          <div><label htmlFor="ep-label">Episode number / label</label><input id="ep-label" value={f.episode_label} onChange={set("episode_label")} placeholder="Episode 4" /></div>
+          <div><label htmlFor="ep-guest">Guest line (title card)</label><input id="ep-guest" value={f.guest_line} onChange={set("guest_line")} placeholder="Jane & John Doe" /></div>
+          <div><label htmlFor="ep-sub">Guest subline</label><input id="ep-sub" value={f.guest_subline} onChange={set("guest_subline")} placeholder="Parents of …" /></div>
         </div>
       </div>
-      <h2>Show branding</h2>
+
+      <h2><span className="step">02</span>Brand kit</h2>
       <div className="card">
-        <label>Brand kit</label>
-        <select value={f.kit} onChange={set("kit")}>
-          <option value="">New brand kit…</option>
+        <label htmlFor="kit">Show branding</label>
+        <select id="kit" value={f.kit} onChange={set("kit")}>
+          <option value="">Create a new brand kit…</option>
           {kits.map((k) => <option key={k.id} value={k.id}>{k.show_name}</option>)}
         </select>
         {!f.kit && <div className="grid">
-          <div><label>Show name</label><input value={f.show_name} onChange={set("show_name")} placeholder="The True Village" /></div>
-          <div><label>Show subtitle</label><input value={f.show_subtitle} onChange={set("show_subtitle")} placeholder="of Pro Athletes" /></div>
-          <div><label>Accent color</label><input type="color" value={f.accent} onChange={set("accent")} style={{ height: 40 }} /></div>
+          <div><label htmlFor="show">Show name</label><input id="show" value={f.show_name} onChange={set("show_name")} placeholder="The True Village" /></div>
+          <div><label htmlFor="showsub">Show subtitle</label><input id="showsub" value={f.show_subtitle} onChange={set("show_subtitle")} placeholder="of Pro Athletes" /></div>
+          <div><label htmlFor="accent">Accent color</label>
+            <div className="row" style={{ gap: 10 }}>
+              <input id="accent" type="color" value={f.accent} onChange={set("accent")} style={{ width: 56, height: 44, padding: 4 }} />
+              <span className="mono muted">{f.accent.toUpperCase()}</span>
+            </div>
+          </div>
         </div>}
       </div>
-      <h2>People on camera</h2>
+
+      <h2><span className="step">03</span>People on camera</h2>
       <div className="card">
         {people.map((p, i) => (
-          <div className="row" key={i} style={{ marginBottom: 8 }}>
-            <input style={{ flex: 2 }} value={p.name} placeholder="Name" onChange={(e) => setPeople(people.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
-            <select style={{ flex: 1 }} value={p.role} onChange={(e) => setPeople(people.map((x, j) => j === i ? { ...x, role: e.target.value as P["role"] } : x))}>
+          <div className="row" key={i} style={{ marginBottom: 10 }}>
+            <input aria-label={`Person ${i + 1} name`} style={{ flex: "2 1 200px", width: "auto" }} value={p.name} placeholder="Name" onChange={(e) => setPeople(people.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
+            <select aria-label={`Person ${i + 1} role`} style={{ flex: "1 1 120px", width: "auto" }} value={p.role} onChange={(e) => setPeople(people.map((x, j) => j === i ? { ...x, role: e.target.value as P["role"] } : x))}>
               <option value="host">Host</option><option value="guest">Guest</option>
             </select>
             <button className="ghost" onClick={() => setPeople(people.filter((_, j) => j !== i))}>Remove</button>
           </div>
         ))}
-        <button className="ghost" onClick={() => setPeople([...people, { name: "", role: "guest" }])}>Add person</button>
+        <button className="ghost" onClick={() => setPeople([...people, { name: "", role: "guest" }])}><Icon name="plus" size={16} />Add person</button>
       </div>
-      <h2>Cameras</h2>
-      <p className="muted">One camera must record the master audio (the mic). If a camera split its recording into several files, add them all in order.</p>
-      {cams.map((c, i) => (
-        <div className="card" key={c.label}>
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <strong>Camera {c.label}</strong>
-            <label className="row" style={{ margin: 0 }}>
-              <input type="radio" style={{ width: "auto" }} checked={c.master} onChange={() => setCams(cams.map((x, j) => ({ ...x, master: j === i })))} />
-              Master audio
-            </label>
+
+      <h2><span className="step">04</span>Camera angles</h2>
+      <p className="muted" style={{ marginTop: -4 }}>Pick the camera that recorded the main audio. If a camera split a long recording into several files, drop them all in, in order. Files up to 500 GB each.</p>
+      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))" }}>
+        {cams.map((c, i) => (
+          <div className="card" key={c.label} style={{ margin: 0 }}>
+            <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
+              <strong className="row" style={{ gap: 8 }}><Icon name="camera" />Camera {c.label}</strong>
+              <label className="row" style={{ margin: 0, gap: 8, color: c.master ? "var(--cyan)" : "var(--muted)" }}>
+                <input type="radio" name="master" checked={c.master} onChange={() => setCams(cams.map((x, j) => ({ ...x, master: j === i })))} />
+                <Icon name="mic" size={16} />Main audio
+              </label>
+            </div>
+            <div className={`drop${over === c.label ? " over" : ""}`}
+              onDragEnter={() => setOver(c.label)} onDragLeave={() => setOver(null)} onDrop={() => setOver(null)}>
+              <Icon name="upload" size={26} />
+              <span><strong style={{ color: "var(--text)" }}>Drop video files</strong> or click to browse</span>
+              <span className="dim" style={{ fontSize: 12 }}>MP4 · MOV · 4K welcome</span>
+              <input type="file" multiple accept="video/*,.mov,.mp4" aria-label={`Camera ${c.label} files`}
+                onChange={(e) => setCams(cams.map((x, j) => j === i ? { ...x, files: Array.from(e.target.files ?? []) } : x))} />
+            </div>
+            {c.files.map((file) => {
+              const key = Object.keys(progress).find((k) => k.endsWith(file.name.replace(/[^A-Za-z0-9._-]/g, "_")));
+              const pc = key ? progress[key] : 0;
+              return <div key={file.name} style={{ marginTop: 12 }}>
+                <div className="row" style={{ justifyContent: "space-between", fontSize: 13 }}>
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "70%" }}>{file.name}</span>
+                  <span className="mono muted">{key ? `${pc.toFixed(0)}%` : `${(file.size / 1e9).toFixed(2)} GB`}</span>
+                </div>
+                <div className="bar" style={{ marginTop: 6 }}><div style={{ width: `${pc}%` }} /></div>
+              </div>;
+            })}
           </div>
-          <input type="file" multiple accept="video/*,.mov,.mp4" onChange={(e) => setCams(cams.map((x, j) => j === i ? { ...x, files: Array.from(e.target.files ?? []) } : x))} />
-          {c.files.map((file) => {
-            const key = Object.keys(progress).find((k) => k.endsWith(file.name.replace(/[^A-Za-z0-9._-]/g, "_")));
-            return <div key={file.name} style={{ marginTop: 8 }}>
-              <div className="muted">{file.name} · {(file.size / 1e9).toFixed(2)} GB</div>
-              {key && <div className="bar"><div style={{ width: `${progress[key]}%` }} /></div>}
-            </div>;
-          })}
+        ))}
+      </div>
+      <button className="ghost" style={{ marginTop: 14 }} onClick={() => setCams([...cams, { label: String.fromCharCode(65 + cams.length), master: false, files: [] }])}><Icon name="plus" size={16} />Add camera angle</button>
+
+      <div className="card row" style={{ marginTop: 28, justifyContent: "space-between" }}>
+        <span className="muted">{total ? <>Ready to upload <span className="mono" style={{ color: "var(--text)" }}>{(total / 1e9).toFixed(2)} GB</span></> : "Add your camera files to continue."}</span>
+        <div className="row">
+          {err && <span className="bad" role="alert">{err}</span>}
+          <button disabled={!ready || busy} onClick={create}><Icon name="upload" size={16} />{busy ? "Uploading… keep this tab open" : "Create & upload"}</button>
         </div>
-      ))}
-      <button className="ghost" onClick={() => setCams([...cams, { label: String.fromCharCode(65 + cams.length), master: false, files: [] }])}>Add camera</button>
-      <div className="row" style={{ marginTop: 24 }}>
-        <button disabled={!ready || busy} onClick={create}>{busy ? "Uploading… keep this tab open" : "Create & upload"}</button>
-        {err && <span className="bad">{err}</span>}
       </div>
     </>
   );

@@ -1,15 +1,14 @@
 import "./globals.css";
 import type { ReactNode } from "react";
-import TopBar from "@/components/TopBar";
+import AppShell from "@/components/AppShell";
 
-export const metadata = { title: "Studio", description: "AI multicam podcast editor" };
+export const metadata = { title: "ShowRunner AI", description: "AI video editing for podcasts and shows. Powered by Tubbs Marketing." };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <body>
-        <TopBar />
-        <main>{children}</main>
+        <AppShell>{children}</AppShell>
       </body>
     </html>
   );

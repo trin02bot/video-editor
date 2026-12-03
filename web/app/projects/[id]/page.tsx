@@ -15,6 +15,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const [people, setPeople] = useState<Person[]>([]);
   const [cams, setCams] = useState<Camera[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [dels, setDels] = useState<Deliverable[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState({ start: 10, end: 12 });
@@ -75,6 +76,13 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
     setP({ ...p!, ...patch }); await supabase.from("projects").update(patch).eq("id", p!.id);
     setSaved("Saved"); setTimeout(() => setSaved(""), 1500);
   }
+  const gone = !!p.footage_deleted_at;
+  const fmt = (d: string) => new Date(d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  async function deleteFootageNow() {
+    if (!confirmDelete) { setConfirmDelete(true); setTimeout(() => setConfirmDelete(false), 6000); return; }
+    setConfirmDelete(false);
+    await saveProject({ footage_delete_at: new Date().toISOString() } as Partial<Project>);
+  }
   async function queue(kind: string, params: Record<string, unknown> = {}) {
     await supabase.from("jobs").insert({ project_id: p!.id, kind, params }); load();
   }
@@ -84,6 +92,23 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
       <div className="row" style={{ justifyContent: "space-between" }}>
         <div><h1 style={{ marginBottom: 0 }}>{p.name}</h1><div className="muted">{p.episode_label} {p.guest_line && `· ${p.guest_line}`}</div></div>
         <span className="pill">{p.status}</span>
+      </div>
+
+      <div className="card">
+        {gone ? (
+          <span className="muted">Raw footage deleted on {fmt(p.footage_deleted_at!)} to save storage. Your finished files below are kept. To re-edit, create a new episode and upload the footage again.</span>
+        ) : p.footage_delete_at ? (
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <span className="muted">
+              {new Date(p.footage_delete_at) <= new Date()
+                ? "Raw footage will be deleted within the hour."
+                : `Raw footage will be deleted automatically on ${fmt(p.footage_delete_at)}. Re-edit before then if you need changes.`}
+            </span>
+            <button className="ghost" onClick={deleteFootageNow}>{confirmDelete ? "Click again to delete permanently" : "Delete raw footage now"}</button>
+          </div>
+        ) : (
+          <span className="muted">Raw footage is kept until 7 days after your last full edit, then deleted automatically.</span>
+        )}
       </div>
 
       {job && (
@@ -188,12 +213,12 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
           <input type="number" style={{ width: 90 }} value={preview.start} onChange={(e) => setPreview({ ...preview, start: +e.target.value })} />
           <label style={{ margin: 0 }}>to</label>
           <input type="number" style={{ width: 90 }} value={preview.end} onChange={(e) => setPreview({ ...preview, end: +e.target.value })} />
-          <button className="ghost" disabled={!mapped} onClick={() => queue("preview", { start: preview.start * 60, end: preview.end * 60, only: ["episode", "trailer"] })}>Make preview</button>
+          <button className="ghost" disabled={!mapped || gone} onClick={() => queue("preview", { start: preview.start * 60, end: preview.end * 60, only: ["episode", "trailer"] })}>Make preview</button>
         </div>
         <div className="row" style={{ marginTop: 12 }}>
-          <button disabled={!mapped} onClick={() => queue("full")}>Edit full episode</button>
-          <button className="ghost" disabled={!mapped} onClick={() => queue("redo", { stage: "edit" })}>Re-edit with new settings</button>
-          <button className="ghost" onClick={() => queue("inspect")}>Re-check faces</button>
+          <button disabled={!mapped || gone} onClick={() => queue("full")}>Edit full episode</button>
+          <button className="ghost" disabled={!mapped || gone} onClick={() => queue("redo", { stage: "edit" })}>Re-edit with new settings</button>
+          <button className="ghost" disabled={gone} onClick={() => queue("inspect")}>Re-check faces</button>
         </div>
       </div>
 

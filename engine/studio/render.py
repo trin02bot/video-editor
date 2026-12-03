@@ -18,6 +18,7 @@ ENC = ["-an", "-c:v", "libx264", "-preset", os.environ.get("STUDIO_X264_PRESET",
        "-pix_fmt", "yuv420p", "-profile:v", "high", "-color_primaries", "bt709", "-color_trc", "bt709",
        "-colorspace", "bt709", "-color_range", "tv", "-r", str(FPS), "-video_track_timescale", "30000",
        "-x264-params", "keyint=60:min-keyint=1:scenecut=0"]
+ENC_4K = [("18" if a == "17" else a) for a in ENC]           # 4K: same settings (segments still stream-copy), CRF 18
 WORKERS = int(os.environ.get("STUDIO_WORKERS", max(1, (os.cpu_count() or 4) // 2)))
 
 
@@ -90,7 +91,8 @@ def render_segments(proj: Project, sync: dict, gains: dict, edl: list[dict], seg
         g = gains.get(cam, [1, 1, 1])
         col = "" if g == [1.0, 1.0, 1.0] else f"format=gbrp,colorchannelmixer=rr={g[0]:.3f}:gg={g[1]:.3f}:bb={g[2]:.3f},"
         vf = f"{pre}crop={w}:{h}:{x}:{y},{col}scale={out_w}:{out_h}:flags=lanczos,setsar=1,{extra_vf}format=yuv420p"
-        run(["ffmpeg", "-v", "error", "-y", "-threads", "2"] + inp + ["-frames:v", str(n), "-vf", vf] + ENC + [str(f)])
+        run(["ffmpeg", "-v", "error", "-y", "-threads", "2"] + inp + ["-frames:v", str(n), "-vf", vf]
+            + (ENC_4K if out_h >= 2160 else ENC) + [str(f)])
         return f
     done = 0; files = [None] * len(edl)
     with ThreadPoolExecutor(WORKERS) as ex:

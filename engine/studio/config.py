@@ -64,6 +64,7 @@ class EditRules:
 
 @dataclass
 class AudioRules:
+    mix: str = "auto"                      # "auto": use each camera's mic for the person it sits closest to; "master": master camera only
     level_guests: bool = True              # raise quieter speakers to match the host
     loudness_lufs: float = -16.0           # podcast standard (-14 for social)
     true_peak: float = -1.5
@@ -72,6 +73,7 @@ class AudioRules:
 @dataclass
 class Outputs:
     full_episode: bool = True
+    resolution: int = 1080                 # full episode + parts: 1080 or 2160 (4K, only when every camera shot 4K)
     parts_max_seconds: float = 300.0       # 0 disables; parts cut on camera changes, PCM audio, sample exact
     trailer: bool = True
     trailer_music: bool = True
@@ -98,6 +100,15 @@ class Project:
     llm_model: str = "claude-opus-5-5"
 
     # ---- helpers
+    @property
+    def out_size(self) -> tuple[int, int]:
+        """Full-episode frame size. 4K only if every camera recorded at least 4K; never upscale a whole frame."""
+        if int(self.outputs.resolution) >= 2160:
+            from . import media
+            if all(media.probe(c.files[0])["height"] >= 2160 for c in self.cameras):
+                return 3840, 2160
+        return 1920, 1080
+
     @property
     def master(self) -> Camera:
         return next(c for c in self.cameras if c.master_audio)

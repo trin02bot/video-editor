@@ -16,16 +16,133 @@ from .media import FPS, SR, run
 
 
 def master48(proj: Project) -> Path:
-    return media.extract_audio(proj.master.files[0], proj.work_dir / "audio" / "master48.wav", sr=SR, fmt="pcm_f32le")
+    return media.extract_audio_joined(proj.master.files, proj.work_dir / "audio" / "master48.wav", sr=SR, fmt="pcm_f32le")[0]
 
 
-def level(proj: Project, path: np.ndarray, segs, log=print) -> Path:
+CHUNK = 1 << 23          # samples per processing block (~3 min at 48 kHz) keeps 3-hour episodes in memory
+
+
+def _aligned_track(proj: Project, sync: dict, cam, n: int, master: np.ndarray, log=print) -> tuple[np.ndarray, np.ndarray]:
+    """A camera's mic on the master timeline (48 kHz, drift-corrected) + 10 ms coverage mask.
+    The camera sync (good to a video frame) is refined per 20 s block by correlating against the master mic
+    at full rate, so mic switches are sample-tight. Drift is followed with whole-sample shifts, cross-faded
+    over 10 ms: no resampling filter touches the audio, so it stays exactly as recorded."""
+    H = SR // 100; y = np.zeros(n, np.float32); cov = np.zeros(n // H + 1, bool)
+    B, X, W, S = 20 * SR, SR // 100, 3 * SR, int(0.02 * SR)
+    ramp = np.linspace(0, 1, X, dtype=np.float32)
+    for k, f in enumerate(cam.files):
+        s = sync["files"][f]
+        wav = media.extract_audio(f, proj.work_dir / "audio" / f"mic_{cam.id}_{k:02d}.wav", sr=SR, fmt="pcm_f32le")
+        _, x = media.read_wav(wav)
+        a = max(0, int(np.ceil(s["offset"] * SR)) + X + S); b = min(n, int((s["offset"] + len(x) / SR * (1 + s["slope"])) * SR) - X - S)
+        blocks = list(range(a, b, B))
+        # model shift per block (master index - file index), then refine by local correlation (+-20 ms)
+        d0 = [int(round(((n0 + min(n0 + B, b)) / 2 / SR - ((n0 + min(n0 + B, b)) / 2 / SR - s["offset"]) / (1 + s["slope"])) * SR)) for n0 in blocks]
+        fine = []
+        for n0, d in zip(blocks, d0):
+            c0 = n0 + B // 2 - W // 2; ref = master[c0:c0 + W]; seg = x[max(0, c0 - d - S):c0 - d + W + S]
+            if len(ref) < W or len(seg) < W + 2 * S or ref.std() < 1e-4:
+                fine.append(np.nan); continue
+            cc = ss.correlate(seg, ref, "valid", method="fft"); j = int(np.argmax(np.abs(cc)))
+            sharp = np.abs(cc[j]) / (np.median(np.abs(cc)) + 1e-9)
+            fine.append(S - j if sharp > 6 else np.nan)
+        fine = np.array(fine, float)
+        if np.isfinite(fine).sum() >= 3:
+            fill = np.interp(np.arange(len(fine)), np.flatnonzero(np.isfinite(fine)), fine[np.isfinite(fine)])
+            from scipy.ndimage import median_filter
+            fine = median_filter(fill, 5, mode="nearest")
+            log(f"audio mix: camera {cam.id} file {k + 1} mic aligned (fine correction median {np.median(fine) / SR * 1000:+.1f} ms)")
+        else:
+            fine = np.zeros(len(blocks))
+        prev_end = None
+        for n0, d, df in zip(blocks, d0, fine):
+            n1 = min(n0 + B, b); d = d + int(round(df))
+            lo = n0 - X if prev_end == n0 else n0
+            i0, i1 = lo - d, n1 - d
+            if i0 < 0 or i1 > len(x):
+                prev_end = None; continue
+            seg = x[i0:i1]
+            if lo < n0:                                                          # cross-fade the drift step
+                y[lo:n0] = y[lo:n0] * (1 - ramp) + seg[:X] * ramp; seg = seg[X:]
+            y[n0:n1] = seg; cov[n0 // H:n1 // H] = True; prev_end = n1
+        del x
+        wav.unlink(missing_ok=True)
+    return y, cov
+
+
+def mix_cameras(proj: Project, sync: dict, path: np.ndarray, segs, log=print) -> Path:
+    """Combine the camera mics: while a person talks, use the mic that hears them most directly (biggest
+    level gap between them and everyone else), loudness-matched to the master, with 60 ms equal-power
+    cross-fades at switches. Mics are switched, never summed, so voices never pick up comb-filter echo."""
+    src = master48(proj)
+    out = proj.work_dir / "audio" / "mixed48.wav"
+    cams = [c for c in proj.cameras if not c.master_audio]
+    if proj.audio.mix != "auto" or not cams:
+        return src
+    if out.exists():
+        return out
+    _, m = media.read_wav(src); n = len(m); H = SR // 100; N10 = n // H
+    tracks, covs, names = [m], [np.ones(N10 + 1, bool)], [proj.master.id]
+    for c in cams:
+        y, cv = _aligned_track(proj, sync, c, n, m, log); tracks.append(y); covs.append(cv); names.append(c.id)
+    T = len(tracks); P = len(proj.people)
+    lab = np.repeat(path, 10)[:N10]; lab = np.pad(lab, (0, max(0, N10 - len(lab))), constant_values=P)
+    iw = np.zeros(N10, bool)
+    for sgm in segs:
+        for a, b, _ in sgm["words"]:
+            iw[int(a * 100):min(int(np.ceil(b * 100)), N10)] = True
+    lv = np.stack([10 * np.log10((t[:N10 * H].reshape(N10, H) ** 2).mean(1) + 1e-12) for t in tracks])   # T x N10 dB
+    cov = np.stack([c[:N10] for c in covs])
+    best = np.zeros(P, int); gain = np.zeros((T, P), np.float32)
+    for p in range(P):
+        me = (lab == p) & iw; oth = (lab < P) & (lab != p) & iw
+        rel = np.full(T, -np.inf); lvl = np.full(T, np.nan)
+        for t in range(T):
+            a, o = me & cov[t], oth & cov[t]
+            if a.sum() < 300:
+                continue
+            lvl[t] = np.percentile(lv[t, a], 80)                  # voiced moments, not the pauses between words
+            rel[t] = lvl[t] - (np.percentile(lv[t, o], 80) if o.sum() >= 300 else lvl[t] - 6)
+        if np.isfinite(rel[0]):
+            gain[:, p] = np.nan_to_num(np.clip(lvl[0] - lvl, -18, 18))
+        cand = int(np.argmax(rel))
+        best[p] = cand if cand and rel[cand] - rel[0] >= 3.0 else 0
+        log(f"audio mix: {proj.people[p].name} -> camera {names[best[p]]} mic"
+            + (f" (+{rel[best[p]] - rel[0]:.1f} dB closer than the master mic)" if best[p] else ""))
+    if not best.any():
+        log("audio mix: the master mic is best for everyone - keeping it")
+        return src
+    # who is talking (held through pauses), the mic for them, and fall back to master where a camera has no footage
+    who = np.where(lab < P, lab, -1)
+    idx = np.where(who >= 0, np.arange(N10), 0); np.maximum.accumulate(idx, out=idx)
+    who = np.where(who[idx] >= 0, who[idx], 0)
+    sel = best[who]; sel = np.where(cov[sel, np.arange(N10)], sel, 0)
+    # drop switches shorter than 0.6 s (back-channel "mm-hm"s) so the room sound doesn't flicker
+    ch = np.flatnonzero(np.diff(sel)) + 1; runs = np.split(np.arange(N10), ch)
+    for r0, r in enumerate(runs[1:], 1):
+        if len(r) < 60:
+            sel[r] = sel[runs[r0 - 1][-1]] if r0 else 0
+    wts = [np.sin(np.pi / 2 * np.clip(uniform_filter1d((sel == t).astype(np.float32), 6), 0, 1)) for t in range(T)]
+    gdb = [uniform_filter1d(gain[t, who], 30) for t in range(T)]
+    y = np.zeros(n, np.float32); fr = (np.arange(N10) + 0.5) * H
+    for s0 in range(0, n, CHUNK):
+        s1 = min(n, s0 + CHUNK); xs = np.arange(s0, s1)
+        for t in range(T):
+            w = np.interp(xs, fr, wts[t]).astype(np.float32)
+            if not w.any():
+                continue
+            y[s0:s1] += tracks[t][s0:s1] * w * (10 ** (np.interp(xs, fr, gdb[t]) / 20)).astype(np.float32)
+    media.write_wav(out, SR, y)
+    return out
+
+
+def level(proj: Project, path: np.ndarray, segs, log=print, src: Path | None = None) -> Path:
     """Raise non-host speakers toward the host's level (only while they speak), clarity EQ, light denoise,
     then compress + two-pass loudness normalize. Output: float wav on the master timeline."""
     out = proj.work_dir / "audio" / "master_final.wav"
     if out.exists():
         return out
-    src = master48(proj)
+    src = src or master48(proj)
     if not proj.audio.level_guests:
         _loudnorm(src, out, proj.audio.loudness_lufs, proj.audio.true_peak)
         return out
@@ -34,7 +151,7 @@ def level(proj: Project, path: np.ndarray, segs, log=print) -> Path:
         tmp = dn.with_name("dn.part.wav")
         run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-af", "afftdn=nr=10:nf=-50:tn=1", "-c:a", "pcm_f32le", str(tmp)])
         tmp.replace(dn)
-    _, x = media.read_wav(src); _, xd = media.read_wav(dn); xd = xd[:len(x)]
+    _, x = media.read_wav(src); _, xd = media.read_wav(dn); xd = np.pad(xd[:len(x)], (0, max(0, len(x) - len(xd))))
     H = 480; N10 = len(x) // H                                      # 10 ms frames
     P = len(proj.people)
     lab = np.repeat(path, 10)[:N10]; lab = np.pad(lab, (0, max(0, N10 - len(lab))), constant_values=P)
@@ -59,17 +176,20 @@ def level(proj: Project, path: np.ndarray, segs, log=print) -> Path:
     gw = uniform_filter1d(guest.astype(np.float32), 20)
     A = 10 ** (3.0 / 40); w0 = 2 * np.pi * 3200 / SR; al = np.sin(w0) / 2
     b, a = [1 + al * A, -2 * np.cos(w0), 1 - al * A], [1 + al / A, -2 * np.cos(w0), 1 - al / A]
-    xe = ss.lfilter(np.array(b) / a[0], np.array(a) / a[0], xd).astype(np.float32)
-    xe = ss.sosfilt(ss.butter(2, 90, "hp", fs=SR, output="sos"), xe).astype(np.float32)
-    tt = np.arange(N10) * H + H / 2
-    gws = np.interp(np.arange(len(x)), tt, gw).astype(np.float32)
-    y = x * (1 - gws) + xe * gws
-    y *= 10 ** (np.interp(np.arange(len(x)), tt, g).astype(np.float32) / 20)
+    sos = np.vstack([ss.tf2sos(np.array(b) / a[0], np.array(a) / a[0]), ss.butter(2, 90, "hp", fs=SR, output="sos")])
+    zi = ss.sosfilt_zi(sos) * 0; tt = np.arange(N10) * H + H / 2
+    y = np.empty_like(x)
+    for s0 in range(0, len(x), CHUNK):                         # chunked: a 3-hour episode never holds 64-bit copies
+        s1 = min(len(x), s0 + CHUNK); xs = np.arange(s0, s1)
+        xe, zi = ss.sosfilt(sos, xd[s0:s1], zi=zi)
+        gws = np.interp(xs, tt, gw).astype(np.float32)
+        y[s0:s1] = (x[s0:s1] * (1 - gws) + xe.astype(np.float32) * gws) * (10 ** (np.interp(xs, tt, g) / 20)).astype(np.float32)
+    del xd
     pre = proj.work_dir / "audio" / "master_leveled_pre.wav"
     media.write_wav(pre, SR, y)
     _loudnorm(pre, out, proj.audio.loudness_lufs, proj.audio.true_peak,
               pre_filter="acompressor=threshold=-20dB:ratio=2.5:attack=15:release=250:makeup=1")
-    for tmp in (pre, dn):                     # large intermediates; the final file is all later stages need
+    for tmp in (pre, dn, proj.work_dir / "audio" / "mixed48.wav"):                     # large intermediates; the final file is all later stages need
         tmp.unlink(missing_ok=True)
     return out
 

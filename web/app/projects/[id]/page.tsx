@@ -168,6 +168,21 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
 
       <h2>4. Edit</h2>
       <div className="card">
+        <div className="row" style={{ marginBottom: 12 }}>
+          <label style={{ margin: 0 }}>Episode quality</label>
+          <select style={{ width: 220 }} value={String(p.outputs?.resolution ?? 1080)}
+            onChange={(e) => saveProject({ outputs: { ...p.outputs, resolution: +e.target.value } })}>
+            <option value="1080">1080p (faster, smaller files)</option>
+            <option value="2160">4K (needs 4K cameras)</option>
+          </select>
+          <label style={{ margin: 0 }}>Microphones</label>
+          <select style={{ width: 260 }} value={String(p.outputs?.audio_mix ?? "auto")}
+            onChange={(e) => saveProject({ outputs: { ...p.outputs, audio_mix: e.target.value } })}>
+            <option value="auto">Combine camera mics (closest mic per speaker)</option>
+            <option value="master">Master-audio camera only</option>
+          </select>
+        </div>
+        <p className="muted" style={{ marginTop: 0 }}>Changing these after an edit: use “Re-edit with new settings”.</p>
         <div className="row">
           <label style={{ margin: 0 }}>Preview from minute</label>
           <input type="number" style={{ width: 90 }} value={preview.start} onChange={(e) => setPreview({ ...preview, start: +e.target.value })} />

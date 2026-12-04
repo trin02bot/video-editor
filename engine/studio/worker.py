@@ -201,6 +201,11 @@ def publish(job, proj, outputs: dict):
 
 
 def handle(job):
+    busy = [j for j in select("jobs", project_id=job["project_id"], status="running") if j["id"] != job["id"]]
+    if busy and job["kind"] != "inspect":      # same episode already being edited on another machine
+        update("jobs", job["id"], status="failed", finished_at="now()",
+               error="Skipped: this episode is already being edited. Wait for that edit to finish.")
+        return
     if (select("projects", id=job["project_id"]) or [{}])[0].get("footage_deleted_at"):
         update("jobs", job["id"], status="failed", finished_at="now()",
                error="The raw footage for this episode was deleted after delivery, so it can't be edited again. "

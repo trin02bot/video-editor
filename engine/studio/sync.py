@@ -20,7 +20,7 @@ def _gcc(a: np.ndarray, b: np.ndarray) -> tuple[int, float]:
     n = 1 << int(np.ceil(np.log2(len(a) + len(b))))
     A = np.fft.rfft(a, n); B = np.fft.rfft(b, n)
     R = A * np.conj(B); R /= np.abs(R) + 1e-9
-    c = np.fft.irfft(R, n); k = int(np.argmax(c)); peak = c[k] / (np.std(c) + 1e-12)
+    c = np.fft.irfft(R, n); k = int(np.argmax(np.abs(c))); peak = abs(c[k]) / (np.std(c) + 1e-12)   # either polarity
     if k > n // 2:
         k -= n
     return k, float(peak)

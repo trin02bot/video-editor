@@ -58,9 +58,12 @@ def _settings_changed(proj: Project, log) -> None:
     f = proj.work_dir / "settings.json"
     now = {"size": list(proj.out_size), "mix": proj.audio.mix, "look": proj.outputs.look,
            "tracks": [[t.id, t.person] for t in proj.audio_tracks],
-           "who": [[c.id, c.order, c.frontal] for c in proj.cameras]}
+           "who": [[c.id, c.order, c.frontal] for c in proj.cameras], "audio_v": 2}
     old = json.loads(f.read_text()) if f.exists() else now
-    if f.exists() and old.get("who") != now["who"]:       # older runs didn't record it: re-detect to be safe
+    if f.exists() and old.get("audio_v") != now["audio_v"]:   # channel handling changed: re-extract audio + re-sync
+        log("settings: improved audio channel handling - re-extracting sound and re-syncing")
+        shutil.rmtree(proj.work_dir / "audio", ignore_errors=True); invalidate(proj, "sync")
+    elif f.exists() and old.get("who") != now["who"]:       # older runs didn't record it: re-detect to be safe
         log("settings: who-is-where changed, re-detecting speakers"); invalidate(proj, "speakers")
     elif old.get("size") != now["size"]:
         log(f"settings: output size {old.get('size')} -> {now['size']}, re-editing"); invalidate(proj, "edit")

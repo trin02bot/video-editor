@@ -41,12 +41,43 @@ def probe(path: str) -> dict:
     }
 
 
+@lru_cache(maxsize=None)
+def downmix(src: str) -> str:
+    """ffmpeg filter that turns a file's channels into one clean mono channel.
+    A plain average fails on real recorders: a channel with flipped polarity cancels the other (near
+    silence that later gets boosted into pure room noise), and a dead or near-silent channel adds hiss.
+    So: measure ~10 minutes, drop channels 20+ dB below the loudest, flip any that run opposite to it,
+    then average what's left."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=channels",
+                        "-of", "csv=p=0", src], capture_output=True, text=True)
+    try:
+        ch = int(r.stdout.strip().split(",")[0])
+    except ValueError:
+        ch = 1
+    if ch <= 1:
+        return "pan=mono|c0=c0"
+    p = subprocess.run(["ffmpeg", "-v", "error", "-i", src, "-vn", "-t", "600", "-ar", "8000", "-f", "f32le", "-"],
+                       capture_output=True)
+    x = np.frombuffer(p.stdout, np.float32)
+    if len(x) < ch * 8000:
+        return f"pan=mono|c0={'+'.join(f'{1/ch:.4f}*c{i}' for i in range(ch))}"
+    x = x[: len(x) // ch * ch].reshape(-1, ch)
+    rms = np.sqrt((x ** 2).mean(0)) + 1e-12
+    ref = int(np.argmax(rms)); keep = [i for i in range(ch) if 20 * np.log10(rms[i] / rms[ref]) > -20]
+    w = {}
+    for i in keep:
+        c = float(np.dot(x[:, i], x[:, ref]) / (np.linalg.norm(x[:, i]) * np.linalg.norm(x[:, ref]) + 1e-12))
+        w[i] = -1.0 if c < -0.3 else 1.0                          # opposite polarity: flip it back
+    terms = "+".join(f"{w[i] / len(keep):.4f}*c{i}" for i in keep)
+    return f"pan=mono|c0={terms}"
+
+
 def extract_audio(src: str, dst: Path, sr: int = 16000, mono: bool = True, fmt: str = "pcm_s16le") -> Path:
     if not dst.exists():
         tmp = dst.with_name(dst.stem + ".part" + dst.suffix)      # never leave a half-written file under the real name
         cmd = ["ffmpeg", "-v", "error", "-y", "-i", src, "-vn"]
         if mono:
-            cmd += ["-ac", "1"]
+            cmd += ["-af", downmix(src)]
         run(cmd + ["-ar", str(sr), "-c:a", fmt, str(tmp)])
         tmp.replace(dst)
     return dst

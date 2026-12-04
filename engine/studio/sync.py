@@ -42,9 +42,10 @@ def run(proj: Project, log=print) -> dict:
         res["files"][f] = {"camera": m.id, "offset": float(starts[k]), "slope": 0.0, "duration": lens[k] / 16000.0, "residual_ms": 0.0}
     if len(m.files) > 1:
         log(f"sync: master camera {m.id} has {len(m.files)} files, joined into {len(M16)/16000/60:.1f} min")
-    for cam in proj.cameras:
-        for f in cam.files:
-            if cam.master_audio:
+    sources = [(c.id, c.files, c.master_audio) for c in proj.cameras] + [(t.id, t.files, False) for t in proj.audio_tracks]
+    for cid, files, is_master in sources:
+        for f in files:
+            if is_master:
                 continue
             log(f"sync: {Path(f).name}")
             b16 = media.extract_audio(f, aud / (Path(f).stem + "_16.wav"))
@@ -70,7 +71,7 @@ def run(proj: Project, log=print) -> dict:
                 slope, offset, resid = 0.0, off, float("nan")
             if peak < 6:
                 log(f"  warning: weak sync peak ({peak:.1f}) for {Path(f).name} - check that it overlaps the master recording")
-            res["files"][f] = {"camera": cam.id, "offset": float(offset), "slope": float(slope),
+            res["files"][f] = {"camera": cid, "offset": float(offset), "slope": float(slope),
                                "duration": media.probe(f)["duration"], "residual_ms": resid, "peak": peak}
             log(f"  offset {offset:.3f}s, drift {slope*1800*1000:.1f} ms/30min, worst residual {resid:.1f} ms")
     out.write_text(json.dumps(res, indent=1))

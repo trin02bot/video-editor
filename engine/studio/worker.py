@@ -20,7 +20,7 @@ from pathlib import Path
 import httpx
 import yaml
 
-from . import cleanup, cli, config, pipeline
+from . import cleanup, cli, config, fetch, pipeline
 
 URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
 KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
@@ -87,23 +87,46 @@ def upload(bucket: str, path: str, src: Path, content_type: str) -> None:
 
 
 # ------------------------------------------------------------------ job handling
+def job_logger(job_id: str):
+    """Log lines to the job (shown live in the app) before the engine's own status reporting starts."""
+    lines: list[str] = []
+
+    def log(msg: str):
+        print(msg, flush=True); lines.append(msg)
+        try:
+            update("jobs", job_id, stage="download", log=lines[-50:])
+        except httpx.HTTPError:
+            pass
+    return log
+
+
 def project_yaml(job, pdir: Path) -> Path:
     p = select("projects", id=job["project_id"])[0]
     bk = (select("brand_kits", id=p["brand_kit_id"]) or [{}])[0] if p.get("brand_kit_id") else {}
     people = select("people", project_id=p["id"])
     cams = sorted(select("cameras", project_id=p["id"]), key=lambda c: c["label"])
-    cfg_cams = []
+    log = job_logger(job["id"])
+    cfg_cams, cfg_tracks = [], []
     for c in cams:
         files = sorted(select("files", camera_id=c["id"]), key=lambda f: f["position"])
-        local = [str(download("footage", f["storage_path"], pdir / "footage" / c["label"] / Path(f["storage_path"]).name)) for f in files]
-        cfg_cams.append({"id": c["label"], "files": local, "master_audio": c["master_audio"],
-                         "order": c["person_order"], "frontal": c["frontal"]})
+        local: list[str] = []
+        for f in files:
+            if f.get("source_url"):                    # shared Google Drive / Dropbox file or folder
+                local += fetch.fetch(f["source_url"], pdir / "footage" / c["label"] / f"link{f['position']:02d}", log,
+                                     audio=c.get("kind") == "audio")
+            else:
+                local.append(str(download("footage", f["storage_path"], pdir / "footage" / c["label"] / Path(f["storage_path"]).name)))
+        if c.get("kind") == "audio":
+            cfg_tracks.append({"id": c["label"], "files": local, "person": None if c.get("mic_for") in (None, "", "mix") else c["mic_for"]})
+        else:
+            cfg_cams.append({"id": c["label"], "files": local, "master_audio": c["master_audio"],
+                             "order": c["person_order"], "frontal": c["frontal"]})
     out = p.get("outputs") or {}
     cfg = {
         "name": "".join(ch if ch.isalnum() else "_" for ch in p["name"]).strip("_") or "episode",
         "work_dir": str(pdir / "work"), "out_dir": str(pdir / "out" / job["id"]),
         "people": [{"id": x["slug"], "name": x["name"], "role": x["role"]} for x in people],
-        "cameras": cfg_cams,
+        "cameras": cfg_cams, "audio_tracks": cfg_tracks,
         "brand": {"show_name": bk.get("show_name", ""), "show_subtitle": bk.get("show_subtitle", ""),
                   "accent": bk.get("accent", "#6EC1FF"), "alert": bk.get("alert", "#FF4D4D"),
                   "episode_label": p.get("episode_label", ""), "guest_line": p.get("guest_line", ""),
@@ -180,6 +203,9 @@ def handle(job):
         update("projects", job["project_id"], status="review")
         if job["kind"] in ("full", "redo"):            # delivered: start the raw-footage deletion countdown
             cleanup.schedule(job["project_id"], http)
+    except fetch.LinkError as e:
+        update("jobs", job["id"], status="failed", error=f"Footage link problem: {e}", finished_at="now()")
+        update("projects", job["project_id"], status="failed")
     except Exception as e:
         update("jobs", job["id"], status="failed", error=f"{e}\n{traceback.format_exc()[-3000:]}", finished_at="now()")
         update("projects", job["project_id"], status="failed")

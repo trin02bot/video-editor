@@ -46,7 +46,7 @@ def _get(h: httpx.Client, path: str) -> list[dict]:
 
 def delete_project_footage(h: httpx.Client, project_id: str, data_dir: Path | None, log=print) -> int:
     cams = [c["id"] for c in _get(h, f"cameras?select=id&project_id=eq.{project_id}")]
-    paths = [f["storage_path"] for f in _get(h, f"files?select=storage_path&camera_id=in.({','.join(cams)})")] if cams else []
+    paths = [f["storage_path"] for f in _get(h, f"files?select=storage_path&camera_id=in.({','.join(cams)})") if f.get("storage_path")] if cams else []
     for i in range(0, len(paths), 500):                       # storage API: delete objects in batches
         r = h.request("DELETE", f"{URL}/storage/v1/object/footage", json={"prefixes": paths[i:i + 500]})
         r.raise_for_status()

@@ -51,7 +51,7 @@ def _aligned_track(proj: Project, sync: dict, cam, n: int, master: np.ndarray, l
             fill = np.interp(np.arange(len(fine)), np.flatnonzero(np.isfinite(fine)), fine[np.isfinite(fine)])
             from scipy.ndimage import median_filter
             fine = median_filter(fill, 5, mode="nearest")
-            log(f"audio mix: camera {cam.id} file {k + 1} mic aligned (fine correction median {np.median(fine) / SR * 1000:+.1f} ms)")
+            log(f"audio mix: {cam.id} file {k + 1} mic aligned (fine correction median {np.median(fine) / SR * 1000:+.1f} ms)")
         else:
             fine = np.zeros(len(blocks))
         prev_end = None
@@ -77,15 +77,19 @@ def mix_cameras(proj: Project, sync: dict, path: np.ndarray, segs, log=print) ->
     src = master48(proj)
     out = proj.work_dir / "audio" / "mixed48.wav"
     cams = [c for c in proj.cameras if not c.master_audio]
-    if proj.audio.mix != "auto" or not cams:
+    ext = list(proj.audio_tracks)                       # recorder / mixer / lav-mic recordings
+    if not ext and (proj.audio.mix != "auto" or not cams):   # "master": recordings if any, else the main camera
         return src
     if out.exists():
         return out
     _, m = media.read_wav(src); n = len(m); H = SR // 100; N10 = n // H
     tracks, covs, names = [m], [np.ones(N10 + 1, bool)], [proj.master.id]
-    for c in cams:
+    for c in (cams if proj.audio.mix == "auto" else []) + ext:
         y, cv = _aligned_track(proj, sync, c, n, m, log); tracks.append(y); covs.append(cv); names.append(c.id)
     T = len(tracks); P = len(proj.people)
+    pidx = {p.id: i for i, p in enumerate(proj.people)}
+    lav = {pidx[t.person]: names.index(t.id) for t in ext if t.person}      # person -> their own mic track
+    mixes = [names.index(t.id) for t in ext if not t.person]               # full-mix / room recordings
     lab = np.repeat(path, 10)[:N10]; lab = np.pad(lab, (0, max(0, N10 - len(lab))), constant_values=P)
     iw = np.zeros(N10, bool)
     for sgm in segs:
@@ -105,10 +109,15 @@ def mix_cameras(proj: Project, sync: dict, path: np.ndarray, segs, log=print) ->
             rel[t] = lvl[t] - (np.percentile(lv[t, o], 80) if o.sum() >= 300 else lvl[t] - 6)
         if np.isfinite(rel[0]):
             gain[:, p] = np.nan_to_num(np.clip(lvl[0] - lvl, -18, 18))
-        cand = int(np.argmax(rel))
-        best[p] = cand if cand and rel[cand] - rel[0] >= 3.0 else 0
-        log(f"audio mix: {proj.people[p].name} -> camera {names[best[p]]} mic"
-            + (f" (+{rel[best[p]] - rel[0]:.1f} dB closer than the master mic)" if best[p] else ""))
+        if p in lav and np.isfinite(lvl[lav[p]]):
+            best[p] = lav[p]; why = "their own mic recording"
+        elif mixes and np.isfinite(lvl[mixes[0]]):
+            best[p] = mixes[0]; why = "the full-mix recording"
+        else:
+            cand = int(np.argmax(rel))
+            best[p] = cand if cand and rel[cand] - rel[0] >= 3.0 else 0
+            why = f"+{rel[best[p]] - rel[0]:.1f} dB closer than the master mic" if best[p] else "master camera mic"
+        log(f"audio mix: {proj.people[p].name} -> {names[best[p]]} ({why})")
     if not best.any():
         log("audio mix: the master mic is best for everyone - keeping it")
         return src
@@ -116,7 +125,11 @@ def mix_cameras(proj: Project, sync: dict, path: np.ndarray, segs, log=print) ->
     who = np.where(lab < P, lab, -1)
     idx = np.where(who >= 0, np.arange(N10), 0); np.maximum.accumulate(idx, out=idx)
     who = np.where(who[idx] >= 0, who[idx], 0)
-    sel = best[who]; sel = np.where(cov[sel, np.arange(N10)], sel, 0)
+    sel = best[who]
+    base = np.zeros(N10, int)                           # where the chosen mic has no recording: full mix, else master
+    for mi in mixes:
+        base = np.where(cov[mi], mi, base)
+    sel = np.where(cov[sel, np.arange(N10)], sel, base)
     # drop switches shorter than 0.6 s (back-channel "mm-hm"s) so the room sound doesn't flicker
     ch = np.flatnonzero(np.diff(sel)) + 1; runs = np.split(np.arange(N10), ch)
     for r0, r in enumerate(runs[1:], 1):

@@ -35,7 +35,7 @@ app = modal.App("video-editor-studio")
 
 DEPS = [
     "numpy>=1.26", "scipy>=1.11", "scikit-learn>=1.3", "librosa>=0.10", "opencv-python-headless>=4.8",
-    "mediapipe>=0.10.14", "faster-whisper>=1.0", "pillow>=10", "pyyaml>=6", "anthropic>=0.70", "httpx>=0.27",
+    "mediapipe>=0.10.14", "faster-whisper>=1.0", "pillow>=10", "pyyaml>=6", "anthropic>=0.70", "httpx>=0.27", "gdown>=5.2",
 ]
 
 # CUDA 12 + cuDNN 9 (what faster-whisper / CTranslate2 need on the GPU); Ubuntu 24.04 ships ffmpeg 6.

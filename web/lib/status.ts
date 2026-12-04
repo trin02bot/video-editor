@@ -2,12 +2,14 @@ import type { Job } from "./types";
 
 /** One visual status per project stage: Uploading, Setup, Syncing, Analyzing, Editing, Rendering, Ready, Error. */
 const STAGE_LABEL: Record<string, string> = {
+  download: "Downloading footage",
   sync: "Syncing", transcribe: "Transcribing", faces: "Tracking faces", speakers: "Finding speakers", edit: "Editing",
   color: "Color matching", audio: "Mixing audio", episode: "Rendering", parts: "Rendering", transcript: "Captions",
   trailer: "Building trailer", shorts: "Cutting shorts", post_captions: "Writing captions",
 };
 export function projectStatus(status: string, job?: Job | null): { label: string; cls: string } {
   if (job && (job.status === "queued" || job.status === "running")) {
+    if (job.stage === "download") return { label: "Downloading footage", cls: "processing" };
     if (job.kind === "inspect") return { label: "Detecting faces", cls: "processing" };
     if (job.status === "queued") return { label: "Queued", cls: "processing" };
     return { label: STAGE_LABEL[job.stage ?? ""] ?? "Editing", cls: "processing" };
@@ -22,3 +24,15 @@ export function projectStatus(status: string, job?: Job | null): { label: string
 }
 export { STAGE_LABEL };
 export const gb = (b: number) => (b / 1e9 >= 10 ? (b / 1e9).toFixed(0) : (b / 1e9).toFixed(1)) + " GB";
+
+/** Shared Google Drive / Dropbox links, one per line. Returns [valid links, invalid lines]. */
+export function parseLinks(text: string): [string[], string[]] {
+  const ok: string[] = [], bad: string[] = [];
+  for (const raw of text.split(/\s+/).map((x) => x.trim()).filter(Boolean)) {
+    try {
+      const h = new URL(raw).hostname.toLowerCase();
+      (/(^|\.)drive\.google\.com$|(^|\.)docs\.google\.com$|(^|\.)dropbox\.com$|(^|\.)dropboxusercontent\.com$/.test(h) ? ok : bad).push(raw);
+    } catch { bad.push(raw); }
+  }
+  return [ok, bad];
+}

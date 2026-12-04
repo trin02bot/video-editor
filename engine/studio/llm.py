@@ -118,3 +118,26 @@ def post_captions(proj: Project, clips: list[dict]) -> list[str] | None:
               f"Return captions in the same order.\n{desc}")
     r = _ask(proj, prompt, schema)
     return r["captions"] if r else None
+
+
+def youtube_meta(proj: Project, transcript: str, minutes: float) -> dict | None:
+    """YouTube title, description and chapter list for the full episode, from its final transcript."""
+    ch = {"type": "object", "additionalProperties": False, "required": ["start_seconds", "title"],
+          "properties": {"start_seconds": _num("chapter start in seconds on the final episode (first is 0)"),
+                         "title": _str("chapter title, 2-6 words")}}
+    schema = {"type": "object", "additionalProperties": False, "required": ["title", "description", "chapters", "hashtags"],
+              "properties": {"title": _str("YouTube title, max 70 characters"),
+                             "description": _str("YouTube description without chapters or hashtags"),
+                             "chapters": {"type": "array", "items": ch},
+                             "hashtags": {"type": "array", "items": _str("hashtag without #")}}}
+    b = proj.brand
+    prompt = (f"Write the YouTube upload text for this full episode of {b.show_name} "
+              f"({b.episode_label}; guest: {b.guest_line} {b.guest_subline}), {minutes:.0f} minutes long.\n"
+              f"Title: specific and compelling, names the guest or the strongest topic, max 70 characters, true to "
+              f"the episode, no clickbait, no emojis, no ALL CAPS.\n"
+              f"Description: the first two lines must hook on their own (they show above 'more'); then a short "
+              f"paragraph on what viewers will learn or feel, naming the guest and topics; then one line inviting "
+              f"viewers to subscribe to {b.show_name}. Plain text, no emojis, no links (leave none as placeholders).\n"
+              f"Chapters: 5-12, at real topic changes, first at 0, at least 60 s apart, times taken from the "
+              f"transcript.\nHashtags: 3, including the show's.\nTranscript with [mm:ss] times:\n{transcript[:150000]}")
+    return _ask(proj, prompt, schema)

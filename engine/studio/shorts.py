@@ -73,18 +73,18 @@ def headline_png(text: str, out: Path, accent=(47, 139, 255)) -> Path:
     return out
 
 
-def nametag_png(name: str, show: str, out: Path, accent=(47, 139, 255)) -> Path:
-    """Lower-third name tag shown as the clip opens: speaker name over the show name."""
-    fn = ImageFont.truetype(F_NAME, 50); fs = ImageFont.truetype(F_SUB, 32)
-    name = name.strip() or show; show = show.strip() if show.strip() and show.strip() != name else ""
-    tw = int(max(fn.getlength(name), fs.getlength(show.upper()) if show else 0)); px = 34
-    W, H = tw + 2 * px + 14, 74 + (46 if show else 0) + 22
+def nametag_png(name: str, sub: str, out: Path, st: dict) -> Path:
+    """Lower-third name tag shown as the clip opens: the episode's name-tag style at vertical-video size."""
+    from .titles import _rgb
+    fn = ImageFont.truetype(F_NAME, 50); fs = ImageFont.truetype(F_SUB, 30)
+    sub = sub.strip(); tw = int(max(fn.getlength(name), fs.getlength(sub.upper()) if sub else 0)); px = 34
+    W, H = tw + 2 * px + 14, 74 + (46 if sub else 0) + 22
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
-    d.rounded_rectangle([0, 0, W - 1, H - 1], radius=18, fill=(12, 12, 14, 190))
-    d.rounded_rectangle([0, 0, 12, H - 1], radius=6, fill=accent + (255,))
-    d.text((px + 12, 16), name, font=fn, fill=(255, 255, 255, 255))
-    if show:
-        d.text((px + 12, 80), show.upper(), font=fs, fill=accent + (255,))
+    d.rounded_rectangle([0, 0, W - 1, H - 1], radius=18, fill=_rgb(st["box"], (12, 12, 14)) + (int(255 * float(st["box_opacity"])),))
+    d.rounded_rectangle([0, 0, 12, H - 1], radius=6, fill=_rgb(st["accent"], (47, 139, 255)) + (255,))
+    d.text((px + 12, 16), name, font=fn, fill=_rgb(st["name_color"]) + (255,))
+    if sub:
+        d.text((px + 12, 80), sub.upper(), font=fs, fill=_rgb(st["sub_color"], (47, 139, 255)) + (255,))
     im.save(out)
     return out
 
@@ -223,7 +223,9 @@ def _one_short(proj, sync, fc, path, gains, final_audio, words, out_dir, P, n, c
         cw = _merge([[x - edl[0]["k0"] / FPS, y - edl[0]["k0"] / FPS, w] for x, y, w in words if a <= (x + y) / 2 < b])
         acc = _hex(proj.brand.accent); dur = nf / FPS
         caption_ass(cw, tmp / "caps.ass", acc); headline_png(c["headline"], tmp / "head.png", acc)
-        nametag_png(proj.people[edl[0]["who"]].name, proj.brand.show_name, tmp / "tag.png", acc)
+        from . import titles
+        who = edl[0]["who"]; lt = titles.style(proj)
+        nametag_png(proj.people[who].name, titles.subtitle(proj, who), tmp / "tag.png", lt)
         vig = vignette_png(proj.work_dir / "short_vignette.png"); t_out = min(4.6, dur - 0.5)
         slug = re.sub(r"[^A-Za-z0-9]+", "_", c["headline"]).strip("_")[:40]
         f = out_dir / f"Short{n:02d}_{slug}.mp4"

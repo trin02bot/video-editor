@@ -8,10 +8,12 @@ import Processing from "@/components/Processing";
 import TranscriptEditor, { type Word } from "@/components/TranscriptEditor";
 import { projectStatus } from "@/lib/status";
 import { CaptionsView, CopyButton, TranscriptView, parsePostCaptions } from "@/components/TextOutputs";
+import VideoEditor from "@/components/VideoEditor";
+import LowerThirds, { type LTStyle } from "@/components/LowerThirds";
 
 const KIND_LABEL: Record<string, string> = {
   episode: "Full episode", part: "Full-quality parts", trailer: "Trailer", short: "Shorts",
-  transcript: "Transcript", srt: "YouTube captions (.srt)", post_captions: "Post captions", inspect: "Camera check",
+  transcript: "Transcript", srt: "YouTube captions (.srt)", post_captions: "Post captions", youtube: "YouTube title & description", inspect: "Camera check",
 };
 
 export default function ProjectPage({ params }: { params: { id: string } }) {
@@ -22,6 +24,8 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [words, setWords] = useState<Word[] | null>(null);
+  const [kit, setKit] = useState<{ accent: string; show_name: string } | null>(null);
+  const [tl, setTl] = useState<{ keep: [number, number][]; fps: number; job: string } | null>(null);
   const [cutsDirty, setCutsDirty] = useState(false);
   const [dels, setDels] = useState<Deliverable[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
@@ -36,9 +40,11 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
       supabase.from("jobs").select("*").eq("project_id", params.id).order("created_at", { ascending: false }),
       supabase.from("deliverables").select("*").eq("project_id", params.id).order("created_at"),
     ]);
+    if (a.data?.brand_kit_id) supabase.from("brand_kits").select("accent, show_name").eq("id", a.data.brand_kit_id).maybeSingle().then(({ data }) => setKit(data));
     setP(a.data); setPeople(b.data ?? []); setCams(c.data ?? []); setJobs(d.data ?? []); setDels(e.data ?? []);
-    const t = await supabase.from("transcripts").select("words").eq("project_id", params.id).maybeSingle();
+    const t = await supabase.from("transcripts").select("words, keep, keep_fps, keep_job").eq("project_id", params.id).maybeSingle();
     setWords((t.data?.words as Word[] | undefined) ?? null);
+    setTl(t.data?.keep ? { keep: t.data.keep as [number, number][], fps: t.data.keep_fps ?? 30, job: t.data.keep_job } : null);
   }
   useEffect(() => {
     if (!uid) return;
@@ -67,7 +73,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   // transcript, captions and post captions are shown on the page, not just offered as files
   const [texts, setTexts] = useState<Record<string, string>>({});
   useEffect(() => {
-    const want = dels.filter((d) => ["transcript", "srt", "post_captions"].includes(d.kind) && urls[d.id] && texts[d.id] === undefined);
+    const want = dels.filter((d) => ["transcript", "srt", "post_captions", "youtube"].includes(d.kind) && urls[d.id] && texts[d.id] === undefined);
     if (!want.length) return;
     setTexts((t) => ({ ...t, ...Object.fromEntries(want.map((d) => [d.id, ""])) }));
     want.forEach((d) => fetch(urls[d.id]).then((r) => (r.ok ? r.text() : "")).then((s) => setTexts((t) => ({ ...t, [d.id]: s }))).catch(() => {}));
@@ -118,6 +124,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   }
 
   const st = projectStatus(p.status, job);
+  const kitAccent = kit?.accent ?? "#2F8BFF", kitShow = kit?.show_name ?? "";
   const outputs = Object.entries(KIND_LABEL).filter(([k]) => k !== "inspect").map(([kind, label]) => {
     const all = dels.filter((d) => d.kind === kind);
     const last = all[all.length - 1]?.job_id;                    // newest version only
@@ -126,7 +133,11 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   // "Short03_Why_You_Have_to_Bet" -> "Why You Have to Bet"
   const clipTitle = (t: string, i: number) => t.replace(/^Short\d+_?/i, "").replace(/_/g, " ").trim() || `Clip ${i + 1}`;
   const latest = (k: string) => outputs.find((g) => g.kind === k)?.items.slice(-1)[0];
-  const tDel = latest("transcript"), sDel = latest("srt"), pDel = latest("post_captions");
+  const tDel = latest("transcript"), sDel = latest("srt"), pDel = latest("post_captions"), yDel = latest("youtube"), eDel = latest("episode");
+  const yt = yDel && texts[yDel.id] ? (() => {
+    const s = texts[yDel.id]; const m = s.match(/^TITLE\n([\s\S]*?)\n\s*\nDESCRIPTION\n([\s\S]*)$/);
+    return m ? { title: m[1].trim(), description: m[2].trim() } : { title: "", description: s.trim() };
+  })() : null;
   const postCaps = pDel && texts[pDel.id] ? parsePostCaptions(texts[pDel.id]) : {};
   const clipNo = (t: string) => +(t.match(/^Short(\d+)/i)?.[1] ?? 0);
   const size = (b: number | null) => (b ? (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`) : "");
@@ -206,6 +217,23 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
             </div>
           </div>
         ))}
+        {yt && (
+          <div className="card">
+            <strong>YouTube</strong>
+            <div style={{ marginTop: 12 }}>
+              <div className="row" style={{ justifyContent: "space-between", gap: 10 }}>
+                <span className="dim" style={{ fontSize: 12, letterSpacing: ".06em", textTransform: "uppercase" }}>Title · {yt.title.length}/100</span>
+                <CopyButton text={yt.title} label="Copy title" />
+              </div>
+              <div style={{ fontSize: 18, fontWeight: 700, margin: "6px 0 16px" }}>{yt.title}</div>
+              <div className="row" style={{ justifyContent: "space-between", gap: 10 }}>
+                <span className="dim" style={{ fontSize: 12, letterSpacing: ".06em", textTransform: "uppercase" }}>Description (with chapters)</span>
+                <CopyButton text={yt.description} label="Copy description" />
+              </div>
+              <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.55, marginTop: 6, maxHeight: 360, overflowY: "auto" }}>{yt.description}</div>
+            </div>
+          </div>
+        )}
         {tDel && texts[tDel.id] && <TranscriptView text={texts[tDel.id]} download={urls[`dl:${tDel.id}`]} />}
         {sDel && texts[sDel.id] && <CaptionsView text={texts[sDel.id]} download={urls[`dl:${sDel.id}`]} />}
         {pDel && texts[pDel.id] && !outputs.some((g) => g.kind === "short") && (
@@ -226,6 +254,25 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
             </tbody></table>
           </div>
         )}
+      </>)}
+
+      {eDel && urls[eDel.id] && (<>
+        <h2>Edit the <em>video.</em></h2>
+        <div className="card">
+          {tl && tl.job === eDel.job_id ? (<>
+            <VideoEditor src={urls[eDel.id]} keep={tl.keep} fps={tl.fps} removals={p.removals} disabled={gone || working}
+              onChange={(r) => { saveProject({ removals: r }); setCutsDirty(true); }}
+              note="Cuts are made on the original recordings, so the sound and picture stay in sync." />
+            <div className="row" style={{ justifyContent: "space-between", marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--line)", gap: 12, flexWrap: "wrap" }}>
+              <span className="dim" style={{ fontSize: 13 }}>Applying re-renders only what changed. Parts, transcript, captions and clips update too.</span>
+              <button disabled={!mapped || gone || working || !cutsDirty} onClick={() => { setCutsDirty(false); queue("full", { reason: "cuts" }); }}>
+                <Icon name="scissors" size={16} />Apply cuts
+              </button>
+            </div>
+          </>) : (
+            <p className="muted" style={{ margin: 0 }}>{working ? "Video editing opens here when the current edit finishes." : "Re-edit once (“Re-edit with new settings”) to turn on video editing for this episode."}</p>
+          )}
+        </div>
       </>)}
 
       <h2><span className="step">01</span>Who is <em>where.</em></h2>
@@ -376,6 +423,22 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
           </div>
         </div>
         <p className="dim" style={{ fontSize: 13 }}>Changed these after an edit? Use “Re-edit with new settings”.</p>
+        <div style={{ padding: "16px 0", borderTop: "1px solid var(--line)" }}>
+          <div className="row" style={{ justifyContent: "space-between", marginBottom: 10, gap: 10, flexWrap: "wrap" }}>
+            <strong>Name lower thirds</strong>
+            {dels.some((d) => d.kind === "episode") && (
+              <button className="ghost" disabled={!mapped || gone || working} onClick={() => queue("full", { reason: "titles" })}>Apply name changes</button>
+            )}
+          </div>
+          <LowerThirds style={(p.outputs?.lower_thirds as LTStyle) ?? {}} brandAccent={kitAccent} people={people}
+            showName={kitShow} guestSub={p.guest_subline}
+            onStyle={(lt) => saveProject({ outputs: { ...p.outputs, lower_thirds: lt } })}
+            onTitle={async (person, title) => {
+              setPeople(people.map((x) => (x.id === person.id ? { ...x, title } : x)));
+              await supabase.from("people").update({ title }).eq("id", person.id);
+              setSaved("Saved"); setTimeout(() => setSaved(""), 1500);
+            }} />
+        </div>
         <div className="row" style={{ padding: "14px 0", borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)" }}>
           <span className="muted">Preview from minute</span>
           <input aria-label="Preview start minute" type="number" className="mono" style={{ width: 90 }} value={preview.start} onChange={(e) => setPreview({ ...preview, start: +e.target.value })} />

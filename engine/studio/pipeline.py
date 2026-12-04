@@ -7,7 +7,7 @@ import shutil
 import time
 from pathlib import Path
 
-from . import audio, deliver, faces, llm, multicam, render, shorts, speakers, sync, trailer, transcribe
+from . import audio, deliver, faces, llm, multicam, render, shorts, speakers, sync, titles, trailer, transcribe
 from .config import Project
 from .media import FPS
 
@@ -130,6 +130,9 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     edl = multicam.build(proj, fc, path, segs, sy, S.log)
     edl_tl, keep = multicam.apply_removals(proj, fc, edl, removals, sy)
     (proj.work_dir / "edl_timeline.json").write_text(json.dumps({"edl": edl_tl, "keep": keep}))
+    if proj.limit is None:                            # final time -> master time map, for cutting the finished video in the app
+        tf = proj.work_dir / "timeline.json"; tf.write_text(json.dumps({"fps": FPS, "keep": keep})); S.output("timeline", str(tf))
+    tw = deliver.timeline_words(segs, keep, path, len(proj.people))
     S.stage("color"); gains = render.color_match(proj, sy, S.log); render.grade(proj, sy, gains, S.log)
     S.stage("audio"); final_master = audio.level(proj, path, segs, S.log, src=audio.mix_cameras(proj, sy, path, segs, S.log))
     ep_dir = proj.work_dir / "episode"; ep_dir.mkdir(exist_ok=True)
@@ -137,7 +140,9 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     out = {}
     if want("episode") and proj.outputs.full_episode:
         S.stage("episode")
-        files = render.render_segments(proj, sy, gains, edl_tl, ep_dir / "seg", W, Hh,
+        total = sum(s["k1"] - s["k0"] for s in edl_tl) / FPS
+        edl_r = titles.attach(proj, edl_tl, titles.windows(proj, tw, total), W, Hh, S.log)
+        files = render.render_segments(proj, sy, gains, edl_r, ep_dir / "seg", W, Hh,
                                        progress=lambda p: (S.d.update(progress=(STAGES.index("episode") + p) / len(STAGES)), S.save()))
         video = render.concat(files, ep_dir / "video.mp4")
         f = render.mux(video, tl_audio, proj.out_dir / f"{proj.name}.mp4", title=f"{proj.brand.show_name} {proj.brand.episode_label}".strip())
@@ -150,12 +155,16 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
             S.output("parts", out["parts"])
     if want("transcript") and (proj.outputs.transcript or proj.outputs.srt):
         S.stage("transcript")
-        tw = deliver.timeline_words(segs, keep, path, len(proj.people))
         if proj.outputs.transcript:
             out["transcript"] = str(deliver.transcript(proj, tw, proj.out_dir / f"{proj.name}_Transcript.txt"))
         if proj.outputs.srt:
             out["srt"] = str(deliver.srt(tw, proj.out_dir / f"{proj.name}_Captions.srt"))
         S.output("transcript", out.get("transcript"))
+        if proj.outputs.youtube:
+            try:
+                out["youtube"] = str(deliver.youtube(proj, tw, proj.out_dir / f"{proj.name}_YouTube.txt")); S.output("youtube", out["youtube"])
+            except Exception as e:
+                S.log(f"youtube: skipped ({str(e).splitlines()[0][:160]})")
     if want("trailer") and proj.outputs.trailer:
         S.stage("trailer")
         try:

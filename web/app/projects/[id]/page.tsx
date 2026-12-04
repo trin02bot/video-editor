@@ -5,8 +5,8 @@ import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/useAuth";
 import type { Camera, Deliverable, Job, Person, Project, Removal } from "@/lib/types";
 import Icon from "@/components/Icon";
+import LazyVideo from "@/components/LazyVideo";
 import Processing from "@/components/Processing";
-import TranscriptEditor, { type Word } from "@/components/TranscriptEditor";
 import { projectStatus } from "@/lib/status";
 import { CaptionsView, CopyButton, TranscriptView, parsePostCaptions } from "@/components/TextOutputs";
 import type { Tag } from "@/components/VideoEditor";
@@ -24,61 +24,84 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const [cams, setCams] = useState<Camera[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [words, setWords] = useState<Word[] | null>(null);
+  const [hasWords, setHasWords] = useState(false);
   const [kit, setKit] = useState<{ accent: string; show_name: string } | null>(null);
-  const [tl, setTl] = useState<{ keep: [number, number][]; fps: number; job: string; tags: Tag[] } | null>(null);
   const [cutsDirty, setCutsDirty] = useState(false);
   const [dels, setDels] = useState<Deliverable[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState({ start: 10, end: 12 });
   const [saved, setSaved] = useState("");
 
+  const loadJobs = async () => {
+    const d = await supabase.from("jobs").select("*").eq("project_id", params.id).order("created_at", { ascending: false }).limit(10);
+    setJobs((prev) => {
+      const next = d.data ?? [];
+      // a job just finished: refresh the rest of the page once (new files, settings the worker wrote)
+      if (prev.some((j) => (j.status === "running" || j.status === "queued") && next.find((n) => n.id === j.id && (n.status === "done" || n.status === "failed")))) load();
+      return next;
+    });
+  };
+  const loadDels = async () => {
+    const e = await supabase.from("deliverables").select("*").eq("project_id", params.id).order("created_at"); setDels(e.data ?? []);
+  };
   async function load() {
     const [a, b, c, d, e] = await Promise.all([
       supabase.from("projects").select("*").eq("id", params.id).single(),
       supabase.from("people").select("*").eq("project_id", params.id),
       supabase.from("cameras").select("*").eq("project_id", params.id).order("label"),
-      supabase.from("jobs").select("*").eq("project_id", params.id).order("created_at", { ascending: false }),
+      supabase.from("jobs").select("*").eq("project_id", params.id).order("created_at", { ascending: false }).limit(10),
       supabase.from("deliverables").select("*").eq("project_id", params.id).order("created_at"),
     ]);
     if (a.data?.brand_kit_id) supabase.from("brand_kits").select("accent, show_name").eq("id", a.data.brand_kit_id).maybeSingle().then(({ data }) => setKit(data));
     setP(a.data); setPeople(b.data ?? []); setCams(c.data ?? []); setJobs(d.data ?? []); setDels(e.data ?? []);
-    const t = await supabase.from("transcripts").select("words, keep, keep_fps, keep_job, tags").eq("project_id", params.id).maybeSingle();
-    setWords((t.data?.words as Word[] | undefined) ?? null);
-    setTl(t.data?.keep ? { keep: t.data.keep as [number, number][], fps: t.data.keep_fps ?? 30, job: t.data.keep_job, tags: (t.data.tags as Tag[] | null) ?? [] } : null);
+    const t = await supabase.from("transcripts").select("updated_at").eq("project_id", params.id).maybeSingle();   // tiny: is there a transcript?
+    setHasWords(!!t.data);
   }
   useEffect(() => {
     if (!uid) return;
     load();
     const ch = supabase.channel(`project-${params.id}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "jobs", filter: `project_id=eq.${params.id}` }, load)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "deliverables", filter: `project_id=eq.${params.id}` }, load)
+      .on("postgres_changes", { event: "*", schema: "public", table: "jobs", filter: `project_id=eq.${params.id}` }, loadJobs)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "deliverables", filter: `project_id=eq.${params.id}` }, loadDels)
       .subscribe();
     return () => { supabase.removeChannel(ch); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uid]);
 
-  // signed download links (1 hour)
+  // signed links only for the files on screen (newest version of each kind + latest camera check), in 2 requests
+  const shown = useMemo(() => {
+    const byKind: Record<string, Deliverable[]> = {};
+    for (const d of dels) (byKind[d.kind] ||= []).push(d);
+    const out: Deliverable[] = [];
+    for (const [k, all] of Object.entries(byKind)) {
+      if (k === "inspect") {
+        const last: Record<string, Deliverable> = {}; for (const d of all) last[d.title] = d; out.push(...Object.values(last));
+      } else {
+        const job = all[all.length - 1].job_id; out.push(...all.filter((d) => d.job_id === job));
+      }
+    }
+    return out;
+  }, [dels]);
   useEffect(() => {
-    const missing = dels.filter((d) => !urls[d.id]);
+    const missing = shown.filter((d) => urls[d.id] === undefined);
     if (!missing.length) return;
-    // two links per file: one to play in the page, one that makes the browser save the file
-    const name = (d: Deliverable) => d.storage_path.split("/").pop() || d.title;
-    Promise.all(missing.map(async (d) => {
-      const b = supabase.storage.from("deliverables");
-      const [play, save] = await Promise.all([b.createSignedUrl(d.storage_path, 3600), b.createSignedUrl(d.storage_path, 3600, { download: name(d) })]);
-      return [[d.id, play.data?.signedUrl ?? ""], [`dl:${d.id}`, save.data?.signedUrl ?? ""]] as const;
-    })).then((pairs) => setUrls((u) => ({ ...u, ...Object.fromEntries(pairs.flat()) })));
-  }, [dels, urls]);
+    const b = supabase.storage.from("deliverables"); const paths = missing.map((d) => d.storage_path);
+    setUrls((u) => ({ ...u, ...Object.fromEntries(missing.map((d) => [d.id, ""])) }));      // don't sign twice
+    Promise.all([b.createSignedUrls(paths, 6 * 3600), b.createSignedUrls(paths, 6 * 3600, { download: true })]).then(([play, save]) => {
+      const m: Record<string, string> = {};
+      missing.forEach((d, i) => { m[d.id] = play.data?.[i]?.signedUrl ?? ""; m[`dl:${d.id}`] = save.data?.[i]?.signedUrl ?? ""; });
+      setUrls((u) => ({ ...u, ...m }));
+    });
+  }, [shown, urls]);
 
   // transcript, captions and post captions are shown on the page, not just offered as files
   const [texts, setTexts] = useState<Record<string, string>>({});
   useEffect(() => {
-    const want = dels.filter((d) => ["transcript", "srt", "post_captions", "youtube"].includes(d.kind) && urls[d.id] && texts[d.id] === undefined);
+    const want = shown.filter((d) => ["transcript", "srt", "post_captions", "youtube"].includes(d.kind) && urls[d.id] && texts[d.id] === undefined);
     if (!want.length) return;
     setTexts((t) => ({ ...t, ...Object.fromEntries(want.map((d) => [d.id, ""])) }));
     want.forEach((d) => fetch(urls[d.id]).then((r) => (r.ok ? r.text() : "")).then((s) => setTexts((t) => ({ ...t, [d.id]: s }))).catch(() => {}));
-  }, [dels, urls, texts]);
+  }, [shown, urls, texts]);
 
   const angleOptions = useMemo(() => {
     const out: { id: string; label: string }[] = [];
@@ -203,7 +226,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
               {g.items.map((d, i) => (
                 <div key={d.id} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   {urls[d.id]
-                    ? <video className="thumb" style={{ aspectRatio: "9 / 16", objectFit: "cover", background: "#000" }} controls playsInline preload="metadata" src={`${urls[d.id]}#t=0.1`} />
+                    ? <LazyVideo className="thumb" style={{ aspectRatio: "9 / 16", objectFit: "cover", background: "#000" }} src={urls[d.id]} />
                     : <div className="thumb" style={{ aspectRatio: "9 / 16" }} />}
                   <strong style={{ fontSize: 14, lineHeight: 1.3 }}>{clipTitle(d.title, i)}</strong>
                   {postCaps[clipNo(d.title)] && (
@@ -336,16 +359,12 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
 
       <h2><span className="step">03</span>Edit by <em>transcript.</em></h2>
       <div className="card">
-        {words && words.length ? (<>
-          <TranscriptEditor words={words} people={people} removals={p.removals} disabled={gone}
-            onChange={(r) => { saveProject({ removals: r }); setCutsDirty(true); }} />
-          <div className="row" style={{ justifyContent: "space-between", marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--line)" }}>
-            <span className="dim" style={{ fontSize: 13 }}>Applying cuts re-renders only what changed: unchanged shots are reused, and clips containing cut words are dropped from the trailer and shorts.</span>
-            <button disabled={!mapped || gone || working || !cutsDirty} onClick={() => { setCutsDirty(false); queue("full", { reason: "cuts" }); }}>
-              <Icon name="scissors" size={16} />Apply cuts
-            </button>
+        {hasWords ? (
+          <div className="row" style={{ justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+            <span className="muted">Cut by tapping words in the transcript, or on the video, on the Edit video page.</span>
+            <Link className="btn" href={`/projects/${p.id}/edit`}><Icon name="scissors" size={16} />Edit video</Link>
           </div>
-        </>) : (<>
+        ) : (<>
           <p className="muted" style={{ marginTop: 0 }}>The editable transcript appears here after the first edit. Until then, quote the first and last words of a part to remove.</p>
           {dels.some((d) => d.kind === "episode") && (
             <button className="ghost" style={{ marginBottom: 14 }} disabled={working || gone} onClick={() => queue("full", { only: ["words"] })}>

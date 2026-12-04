@@ -234,6 +234,12 @@ def save_words(job, path: str) -> None:
 
 def handle(job):
     busy = [j for j in select("jobs", project_id=job["project_id"], status="running") if j["id"] != job["id"]]
+    if job["kind"] == "delete":                       # delete the whole project (rows cascade, this job included)
+        if busy:
+            update("jobs", job["id"], status="failed", finished_at="now()", error="Skipped: an edit is running. Delete again when it finishes.")
+            return
+        cleanup.delete_project(cleanup._http(), job["project_id"], DATA)
+        return
     if busy and job["kind"] not in ("inspect", "audio_check"):      # same episode already being edited on another machine
         update("jobs", job["id"], status="failed", finished_at="now()",
                error="Skipped: this episode is already being edited. Wait for that edit to finish.")

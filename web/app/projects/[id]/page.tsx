@@ -24,6 +24,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const [cams, setCams] = useState<Camera[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmProject, setConfirmProject] = useState(false);
   const [hasWords, setHasWords] = useState(false);
   const [kit, setKit] = useState<{ accent: string; show_name: string } | null>(null);
   const [cutsDirty, setCutsDirty] = useState(false);
@@ -135,6 +136,11 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   }
   const gone = !!p.footage_deleted_at;
   const fmt = (d: string) => new Date(d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  async function deleteProject() {
+    if (!confirmProject) { setConfirmProject(true); setTimeout(() => setConfirmProject(false), 6000); return; }
+    await supabase.from("jobs").insert({ project_id: p!.id, kind: "delete", params: {} });
+    window.location.href = "/";
+  }
   async function deleteFootageNow() {
     if (!confirmDelete) { setConfirmDelete(true); setTimeout(() => setConfirmDelete(false), 6000); return; }
     setConfirmDelete(false);
@@ -457,6 +463,13 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
           <button className="ghost" disabled={!mapped || gone || working} onClick={() => queue("redo", { stage: "edit" })}>Re-edit with new settings</button>
           <button className="quiet" disabled={gone || working} onClick={() => queue("inspect")}>Re-check faces</button>
         </div>
+      </div>
+      <div className="card row" style={{ justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginTop: 32 }}>
+        <span className="muted" style={{ fontSize: 14 }}>Delete this project: its footage, every finished file and its settings. This can’t be undone.</span>
+        <button className="ghost" disabled={working} onClick={deleteProject}
+          style={confirmProject ? { borderColor: "var(--bad)", color: "var(--bad)" } : undefined}>
+          <Icon name="trash" size={16} />{confirmProject ? "Click again to delete the whole project" : "Delete project"}
+        </button>
       </div>
     </>
   );

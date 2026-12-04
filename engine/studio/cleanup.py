@@ -59,6 +59,20 @@ def delete_project_footage(h: httpx.Client, project_id: str, data_dir: Path | No
     return len(paths)
 
 
+def delete_project(h: httpx.Client, project_id: str, data_dir: Path | None, log=print) -> None:
+    """Delete a whole project: uploaded footage, every delivered file, the worker's local copy, and its rows."""
+    cams = [c["id"] for c in _get(h, f"cameras?select=id&project_id=eq.{project_id}")]
+    footage = [f["storage_path"] for f in _get(h, f"files?select=storage_path&camera_id=in.({','.join(cams)})") if f.get("storage_path")] if cams else []
+    dels = [d["storage_path"] for d in _get(h, f"deliverables?select=storage_path&project_id=eq.{project_id}") if d.get("storage_path")]
+    for bucket, paths in (("footage", footage), ("deliverables", dels)):
+        for i in range(0, len(paths), 500):
+            r = h.request("DELETE", f"{URL}/storage/v1/object/{bucket}", json={"prefixes": paths[i:i + 500]}); r.raise_for_status()
+    if data_dir is not None and (data_dir / project_id).exists():
+        shutil.rmtree(data_dir / project_id, ignore_errors=True)
+    r = h.delete(f"{URL}/rest/v1/projects?id=eq.{project_id}", headers={"Prefer": "return=minimal"}); r.raise_for_status()
+    log(f"cleanup: project {project_id} deleted ({len(footage)} footage, {len(dels)} delivered files)")
+
+
 def run(data_dir: Path | None = None, log=print) -> int:
     """Delete all footage that is due. Returns the number of projects cleaned."""
     if not URL or not KEY:

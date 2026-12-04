@@ -45,6 +45,7 @@ export default function VideoEditor({ src, keep, fps, removals, onChange, disabl
   const [t, setT] = useState(0); const [dur, setDur] = useState(0);
   const [inn, setIn] = useState<number | null>(null); const [out, setOut] = useState<number | null>(null);
   const [playSel, setPlaySel] = useState(false);
+  const [zc, setZc] = useState(0);                     // zoom strip start; follows the playhead only when it leaves the strip
   const frame = 1 / fps;
 
   useEffect(() => {
@@ -77,6 +78,16 @@ export default function VideoEditor({ src, keep, fps, removals, onChange, disabl
     .map(({ r, i }) => ({ i, note: r.note, a: toFinal(r.start!, keep, fps), b: toFinal(r.end!, keep, fps) }))
     .filter((x) => x.a != null && x.b != null && x.b! > x.a!), [removals, keep, fps]);
 
+  useEffect(() => {
+    if (t < zc + 2 || t > zc + 58) setZc(Math.max(0, t - 30));
+  }, [t, zc]);
+  const ZOOM = 60;
+  const z0 = Math.min(Math.max(0, zc), Math.max(0, (dur || ZOOM) - ZOOM));
+  const marks: Mark[] = [
+    ...pending.map((x) => ({ a: x.a!, b: x.b!, color: "repeating-linear-gradient(45deg, rgba(255,77,77,.55) 0 6px, rgba(255,77,77,.25) 6px 12px)", title: x.note })),
+    ...tagRows.map((x) => ({ a: x.f!, b: x.f! + x.g.dur, color: "#FFD166", title: `Name tag: ${x.g.name}`, low: true })),
+  ];
+
   function cut() {
     if (!valid) return;
     const r: Removal = { start: +toMaster(a!, keep, fps).toFixed(3), end: +toMaster(b!, keep, fps).toFixed(3), note: `Video cut ${fmt(a!)}–${fmt(b!)}` };
@@ -87,22 +98,18 @@ export default function VideoEditor({ src, keep, fps, removals, onChange, disabl
   return (
     <div ref={box} tabIndex={0} onKeyDown={onKey} style={{ outline: "none" }}>
       <video ref={v} className="thumb" controls playsInline preload="metadata" src={src} style={{ background: "#000" }} />
-      {/* timeline: playhead, selection, pending cuts */}
-      <div role="slider" aria-label="Timeline" aria-valuemin={0} aria-valuemax={dur} aria-valuenow={t}
-        onClick={(e) => { const r = (e.currentTarget as HTMLDivElement).getBoundingClientRect(); seek(((e.clientX - r.left) / r.width) * dur); }}
-        style={{ position: "relative", height: 34, marginTop: 12, borderRadius: 8, background: "rgba(127,127,127,.15)", cursor: "pointer", overflow: "hidden" }}>
-        {pending.map((x) => (
-          <div key={x.i} title={x.note} style={{ position: "absolute", top: 0, bottom: 0, left: pct(x.a!), width: pct(x.b! - x.a!), minWidth: 2,
-            background: "repeating-linear-gradient(45deg, rgba(255,77,77,.55) 0 6px, rgba(255,77,77,.25) 6px 12px)" }} />
-        ))}
-        {tagRows.map((x) => (
-          <div key={`t${x.i}`} title={`Name tag: ${x.g.name}`} style={{ position: "absolute", bottom: 0, height: 8, left: pct(x.f!),
-            width: pct(x.g.dur), minWidth: 3, background: "#FFD166", borderRadius: 2 }} />
-        ))}
-        {valid && <div style={{ position: "absolute", top: 0, bottom: 0, left: pct(a!), width: pct(b! - a!), minWidth: 2, background: "var(--accent, #2F8BFF)", opacity: 0.45 }} />}
-        {inn != null && <div style={{ position: "absolute", top: 0, bottom: 0, left: pct(inn), width: 2, background: "var(--accent, #2F8BFF)" }} />}
-        {out != null && <div style={{ position: "absolute", top: 0, bottom: 0, left: pct(out), width: 2, background: "var(--accent, #2F8BFF)" }} />}
-        <div style={{ position: "absolute", top: 0, bottom: 0, left: pct(t), width: 2, background: "#fff" }} />
+      {/* the whole episode, and a zoomed strip (1 minute) around the playhead or the selection for exact cuts */}
+      <div style={{ marginTop: 12 }}>
+        <Track label="Whole episode" v0={0} v1={dur || 1} t={t} inn={inn} out={out} marks={marks}
+          onSeek={seek} onSel={(x, y) => { setIn(x); setOut(y); }} />
+      </div>
+      <div className="row" style={{ justifyContent: "space-between", marginTop: 10 }}>
+        <span className="dim" style={{ fontSize: 12 }}>Zoomed in · {fmt(z0)} – {fmt(z0 + ZOOM)}</span>
+        <span className="dim" style={{ fontSize: 12 }}>Drag across a strip to pick the part to cut · drag the blue ends to adjust</span>
+      </div>
+      <div style={{ marginTop: 6 }}>
+        <Track label="Zoomed timeline" v0={z0} v1={z0 + ZOOM} t={t} inn={inn} out={out} marks={marks} height={56}
+          onSeek={seek} onSel={(x, y) => { setIn(x); setOut(y); }} />
       </div>
       <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 10, marginTop: 10 }}>
         <span className="mono" style={{ fontSize: 14 }}>{fmt(t)} <span className="dim">/ {fmt(dur)}</span></span>
@@ -174,6 +181,67 @@ export default function VideoEditor({ src, keep, fps, removals, onChange, disabl
         {!tagRows.length && <p className="dim" style={{ fontSize: 13 }}>No name tags yet. Play to a spot and add one.</p>}
         <p className="dim" style={{ fontSize: 13, margin: "8px 0 0" }}>Tags stay with the moment they belong to, even after cuts. Colors and style are in the settings below.</p>
       </div>
+    </div>
+  );
+}
+
+
+type Mark = { a: number; b: number; color: string; title?: string; low?: boolean };
+
+/** A draggable timeline: drag across it to select, drag a handle to adjust, tap to move the playhead. */
+function Track({ v0, v1, t, inn, out, marks, onSeek, onSel, height = 44, label }: {
+  v0: number; v1: number; t: number; inn: number | null; out: number | null; marks: Mark[];
+  onSeek: (x: number) => void; onSel: (a: number | null, b: number | null) => void; height?: number; label: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ mode: "in" | "out" | "new" | "seek"; x0: number; prev: [number | null, number | null] } | null>(null);
+  const span = Math.max(0.001, v1 - v0);
+  const toT = (clientX: number) => { const r = ref.current!.getBoundingClientRect(); return v0 + Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * span; };
+  const px = (x: number) => { const r = ref.current?.getBoundingClientRect(); return r ? ((x - v0) / span) * r.width : 0; };
+  const pct = (x: number) => `${((x - v0) / span) * 100}%`;
+  const vis = (a: number, b: number) => b > v0 && a < v1;
+
+  function down(e: React.PointerEvent) {
+    ref.current!.setPointerCapture(e.pointerId);
+    const x = toT(e.clientX), r = ref.current!.getBoundingClientRect(), cx = e.clientX - r.left;
+    const near = (m: number | null) => m != null && Math.abs(px(m) - cx) < 14;
+    const mode = near(out) ? "out" : near(inn) ? "in" : "new";
+    drag.current = { mode, x0: e.clientX, prev: [inn, out] };
+    if (mode === "new") onSeek(x);
+  }
+  function move(e: React.PointerEvent) {
+    const d = drag.current; if (!d) return;
+    const x = toT(e.clientX);
+    if (d.mode === "new") {
+      if (Math.abs(e.clientX - d.x0) < 5) return;            // still a tap
+      const start = toT(d.x0); onSel(Math.min(start, x), Math.max(start, x)); onSeek(x);
+    } else if (d.mode === "in") { onSel(x, out); onSeek(x); }
+    else if (d.mode === "out") { onSel(inn, x); onSeek(x); }
+  }
+  function up(e: React.PointerEvent) {
+    const d = drag.current; drag.current = null; if (!d) return;
+    if (d.mode === "new" && Math.abs(e.clientX - d.x0) < 5) onSeek(toT(e.clientX));   // a tap just moves the playhead
+  }
+  const handle = (x: number, which: string) => vis(x, x) && (
+    <div aria-hidden style={{ position: "absolute", top: -4, bottom: -4, left: pct(x), width: 14, marginLeft: -7, display: "flex", justifyContent: "center", cursor: "ew-resize" }}>
+      <div style={{ width: 4, borderRadius: 2, background: "var(--accent, #2F8BFF)", boxShadow: "0 0 0 2px rgba(0,0,0,.35)" }} title={which} />
+    </div>
+  );
+  return (
+    <div ref={ref} role="slider" aria-label={label} aria-valuemin={v0} aria-valuemax={v1} aria-valuenow={t}
+      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; }}
+      style={{ position: "relative", height, borderRadius: 8, background: "rgba(127,127,127,.15)", cursor: "crosshair", touchAction: "none", userSelect: "none" }}>
+      {marks.filter((m) => vis(m.a, m.b)).map((m, i) => (
+        <div key={i} title={m.title} style={{ position: "absolute", left: pct(Math.max(v0, m.a)), width: `${((Math.min(v1, m.b) - Math.max(v0, m.a)) / span) * 100}%`, minWidth: 2,
+          ...(m.low ? { bottom: 0, height: 8, borderRadius: 2 } : { top: 0, bottom: 0 }), background: m.color }} />
+      ))}
+      {inn != null && out != null && vis(Math.min(inn, out), Math.max(inn, out)) && (
+        <div style={{ position: "absolute", top: 0, bottom: 0, left: pct(Math.max(v0, Math.min(inn, out))),
+          width: `${((Math.min(v1, Math.max(inn, out)) - Math.max(v0, Math.min(inn, out))) / span) * 100}%`, background: "rgba(255,77,77,.35)", borderTop: "2px solid #ff4d4d", borderBottom: "2px solid #ff4d4d" }} />
+      )}
+      {inn != null && handle(inn, "start")}
+      {out != null && handle(out, "end")}
+      {vis(t, t) && <div style={{ position: "absolute", top: -2, bottom: -2, left: pct(t), width: 2, background: "#fff", pointerEvents: "none" }} />}
     </div>
   );
 }

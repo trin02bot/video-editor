@@ -55,7 +55,8 @@ data = modal.Volume.from_name("studio-data", create_if_missing=True)
 models = modal.Volume.from_name("studio-models", create_if_missing=True)
 state = modal.Dict.from_name("studio-dispatch", create_if_missing=True)
 
-SPAWN_COOLDOWN = 4 * 60   # a GPU container needs a minute or two to boot and claim its job
+MAX_PARALLEL = 4          # projects processed at the same time (one GPU worker each)
+BOOT = 3 * 60             # a GPU container needs a minute or two to boot and claim its job
 
 
 @app.function(
@@ -66,7 +67,7 @@ SPAWN_COOLDOWN = 4 * 60   # a GPU container needs a minute or two to boot and cl
     timeout=23 * 60 * 60,      # a 3-hour, multi-camera 4K episode on CPU can take many hours (Modal max is 24 h)
     volumes={"/data": data, "/models": models},
     secrets=secrets,
-    max_containers=2,
+    max_containers=MAX_PARALLEL,
 )
 def process():
     from studio import worker
@@ -87,13 +88,15 @@ def dispatch():
                   headers={"apikey": key, "Authorization": f"Bearer {key}"}, timeout=20)
     r.raise_for_status()
     queued = len(r.json())
-    if not queued:
+    now = time.time()
+    booting = [t for t in state.get("spawns", []) if now - t < BOOT]   # started but maybe not claiming yet
+    want = min(queued, MAX_PARALLEL) - len(booting)
+    if want <= 0:
         return
-    if time.time() - state.get("last_spawn", 0) < SPAWN_COOLDOWN:
-        return
-    state["last_spawn"] = time.time()
-    process.spawn()
-    print(f"{queued} queued job(s): started a GPU worker")
+    for _ in range(want):
+        process.spawn(); booting.append(now)
+    state["spawns"] = booting
+    print(f"{queued} queued job(s): started {want} GPU worker(s)")
 
 
 @app.function(image=light_image, secrets=secrets, volumes={"/data": data}, schedule=modal.Period(hours=1), timeout=30 * 60)

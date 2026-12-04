@@ -59,7 +59,7 @@ function SourcePicker<T extends Src>({ s, onChange, audio, progress, over, setOv
             placeholder={"https://drive.google.com/drive/folders/…\nhttps://www.dropbox.com/scl/fo/…"} style={{ fontFamily: "var(--f-mono)", fontSize: 13, resize: "vertical" }} />
           {bad.length > 0
             ? <p className="bad" style={{ fontSize: 13, margin: "8px 0 0" }}>Only Google Drive and Dropbox links work here: {bad[0]}</p>
-            : <p className="dim" style={{ fontSize: 12, margin: "8px 0 0" }}>Set sharing to “Anyone with the link”. A folder’s {audio ? "audio" : "video"} files are used in name order (C0001, C0002…). ShowRunner AI downloads them directly, no upload wait.</p>}
+            : <p className="dim" style={{ fontSize: 12, margin: "8px 0 0" }}>Set sharing to “Anyone with the link”. Link this {audio ? "recording" : "camera"}’s own file, or a folder holding only its files (used in name order: C0001, C0002…). ShowRunner AI downloads them directly, with no upload wait.</p>}
         </>
       )}
     </>
@@ -142,7 +142,9 @@ export default function NewProject() {
 
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const has = (s: Src) => s.mode === "upload" ? s.files.length > 0 : parseLinks(s.links)[0].length > 0 && parseLinks(s.links)[1].length === 0;
-  const ready = f.name && cams.every(has) && audio.every(has) && cams.filter((c) => c.master).length === 1 && people.some((p) => p.role === "host");
+  const allLinks = [...cams, ...audio].filter((c) => c.mode === "link").flatMap((c) => parseLinks(c.links)[0]);
+  const dupLink = allLinks.find((l, i) => allLinks.indexOf(l) !== i);
+  const ready = f.name && cams.every(has) && audio.every(has) && !dupLink && cams.filter((c) => c.master).length === 1 && people.some((p) => p.role === "host");
   const total = [...cams, ...audio].reduce((n, c) => n + (c.mode === "upload" ? c.files.reduce((m, x) => m + x.size, 0) : 0), 0);
   const linked = [...cams, ...audio].filter((c) => c.mode === "link" && has(c)).length;
   const named = people.map((p, i) => ({ p, i })).filter(({ p }) => p.name.trim());
@@ -251,6 +253,7 @@ export default function NewProject() {
         </span>
         <div className="row">
           {err && <span className="bad" role="alert">{err}</span>}
+          {dupLink && <span className="bad" role="alert">The same link is pasted for two sources. Each camera and recording needs the link to its own file or folder.</span>}
           <button disabled={!ready || busy} onClick={create}><Icon name="upload" size={16} />{busy ? (total ? "Uploading… keep this tab open" : "Creating…") : "Create project"}</button>
         </div>
       </div>

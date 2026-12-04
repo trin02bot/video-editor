@@ -49,17 +49,25 @@ def insert(table, **vals):
 
 
 # ------------------------------------------------------------------ storage helpers
-def download(bucket: str, path: str, dst: Path) -> Path:
+def download(bucket: str, path: str, dst: Path, log=None) -> Path:
     if dst.exists() and dst.stat().st_size > 0:
         return dst
     dst.parent.mkdir(parents=True, exist_ok=True); tmp = dst.with_suffix(dst.suffix + ".part")
     with http.stream("GET", f"{URL}/storage/v1/object/authenticated/{bucket}/{path}") as r:
         r.raise_for_status()
-        with open(tmp, "wb") as f:
-            for chunk in r.iter_bytes(1 << 22):
-                f.write(chunk)
+        if log:
+            log(f"download: {dst.name}"); fetch._progress_copy(r, tmp, log, dst.name)
+        else:
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_bytes(1 << 22):
+                    f.write(chunk)
     tmp.rename(dst)
     return dst
+
+
+def signed_url(bucket: str, path: str, seconds: int = 7200) -> str:
+    r = http.post(f"{URL}/storage/v1/object/sign/{bucket}/{path}", json={"expiresIn": seconds}); r.raise_for_status()
+    return f"{URL}/storage/v1{r.json()['signedURL']}"
 
 
 def upload(bucket: str, path: str, src: Path, content_type: str) -> None:
@@ -91,16 +99,29 @@ def job_logger(job_id: str):
     """Log lines to the job (shown live in the app) before the engine's own status reporting starts."""
     lines: list[str] = []
 
+    last = [0.0]
+
     def log(msg: str):
         print(msg, flush=True); lines.append(msg)
         try:
             update("jobs", job_id, stage="download", log=lines[-50:])
         except httpx.HTTPError:
             pass
+
+    def progress(frac: float):
+        if abs(frac - last[0]) >= 0.02 or frac >= 1:
+            last[0] = frac
+            try:
+                update("jobs", job_id, progress=round(min(frac, 1.0), 3))
+            except httpx.HTTPError:
+                pass
+    log.progress = progress
     return log
 
 
-def project_yaml(job, pdir: Path) -> Path:
+def project_yaml(job, pdir: Path, quick: bool = False) -> Path:
+    """Build the engine's project file. quick (camera check): only each camera's first file, read straight
+    from its upload or shared link when possible (one frame over HTTP, no full download)."""
     p = select("projects", id=job["project_id"])[0]
     bk = (select("brand_kits", id=p["brand_kit_id"]) or [{}])[0] if p.get("brand_kit_id") else {}
     people = select("people", project_id=p["id"])
@@ -110,12 +131,21 @@ def project_yaml(job, pdir: Path) -> Path:
     for c in cams:
         files = sorted(select("files", camera_id=c["id"]), key=lambda f: f["position"])
         local: list[str] = []
+        if quick:
+            if c.get("kind") == "audio" or not files:
+                continue
+            f = files[0]
+            remote = signed_url("footage", f["storage_path"]) if f.get("storage_path") else fetch.remote_file_url(f["source_url"])
+            if remote:
+                cfg_cams.append({"id": c["label"], "files": [remote], "master_audio": c["master_audio"],
+                                 "order": c["person_order"], "frontal": c["frontal"]}); continue
+            files = files[:1]                          # a folder link: fetch it (the edit reuses the download)
         for f in files:
             if f.get("source_url"):                    # shared Google Drive / Dropbox file or folder
                 local += fetch.fetch(f["source_url"], pdir / "footage" / c["label"] / f"link{f['position']:02d}", log,
                                      audio=c.get("kind") == "audio")
             else:
-                local.append(str(download("footage", f["storage_path"], pdir / "footage" / c["label"] / Path(f["storage_path"]).name)))
+                local.append(str(download("footage", f["storage_path"], pdir / "footage" / c["label"] / Path(f["storage_path"]).name, log)))
         if c.get("kind") == "audio":
             cfg_tracks.append({"id": c["label"], "files": local, "person": None if c.get("mic_for") in (None, "", "mix") else c["mic_for"]})
         else:
@@ -135,7 +165,7 @@ def project_yaml(job, pdir: Path) -> Path:
         "audio": {"mix": out.get("audio_mix", "auto")},
         "outputs": {k: v for k, v in out.items() if k in config.Outputs.__dataclass_fields__},
     }
-    f = pdir / "project.yaml"; f.write_text(yaml.safe_dump(cfg, sort_keys=False))
+    f = pdir / ("inspect.yaml" if quick else "project.yaml"); f.write_text(yaml.safe_dump(cfg, sort_keys=False))
     return f
 
 
@@ -177,13 +207,28 @@ def handle(job):
                      "Create a new episode and upload the footage to re-edit.")
         return
     pdir = DATA / job["project_id"]; pdir.mkdir(parents=True, exist_ok=True)
-    proj = config.load(project_yaml(job, pdir))
     params = job.get("params") or {}
+    if job["kind"] == "inspect":
+        try:
+            proj = config.load(project_yaml(job, pdir, quick=True))
+        except fetch.LinkError as e:
+            update("jobs", job["id"], status="failed", error=f"Footage link problem: {e}", finished_at="now()")
+            update("projects", job["project_id"], status="failed"); return
+    else:
+        try:
+            proj = config.load(project_yaml(job, pdir))
+        except fetch.LinkError as e:
+            update("jobs", job["id"], status="failed", error=f"Footage link problem: {e}", finished_at="now()")
+            update("projects", job["project_id"], status="failed"); return
     stop = threading.Event()
     t = threading.Thread(target=sync_status, args=(job["id"], proj.work_dir / "status.json", stop), daemon=True); t.start()
     try:
         if job["kind"] == "inspect":
-            res = cli.inspect(proj, params.get("at"))
+            try:
+                res = cli.inspect(proj, params.get("at"))
+            except Exception as e:                   # reading over HTTP failed: download and retry locally
+                print("quick camera check failed, downloading:", e, flush=True)
+                proj = config.load(project_yaml(job, pdir)); res = cli.inspect(proj, params.get("at"))
             outputs = {"inspect": [v["image"] for v in res.values()]}
             for img in outputs["inspect"]:
                 f = Path(img); dest = f"{select('projects', id=job['project_id'])[0]['org_id']}/{job['project_id']}/{job['id']}/{f.name}"

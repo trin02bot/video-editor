@@ -163,6 +163,9 @@ def load(path: str | Path) -> Project:
         c = dict(c)
         c["files"] = [_resolve(base, f) for f in c["files"]]
         cams.append(Camera(**c))
+    for c in cams:                                   # nobody marked as facing this camera: assume everyone it sees
+        if not c.frontal and c.order:
+            c.frontal = list(c.order)
     if sum(c.master_audio for c in cams) != 1:
         raise ValueError("exactly one camera must have master_audio: true")
     ids = {p.id for p in people}

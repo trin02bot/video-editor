@@ -111,7 +111,7 @@ def mix_cameras(proj: Project, sync: dict, path: np.ndarray, segs, log=print) ->
             gain[:, p] = np.nan_to_num(np.clip(lvl[0] - lvl, -18, 18))
         if p in lav and np.isfinite(lvl[lav[p]]):
             best[p] = lav[p]; why = "their own mic recording"
-        elif mixes and np.isfinite(lvl[mixes[0]]):
+        elif mixes:                                     # a full mix covers everyone without their own mic
             best[p] = mixes[0]; why = "the full-mix recording"
         else:
             cand = int(np.argmax(rel))

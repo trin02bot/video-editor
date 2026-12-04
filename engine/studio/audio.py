@@ -151,9 +151,54 @@ def mix_cameras(proj: Project, sync: dict, path: np.ndarray, segs, log=print) ->
     return out
 
 
+PAUSE_DB = 9.0
+NR_DB = 14.0                                                     # most the noise remover takes off (keeps voices natural)
+
+
+def sync_len(f: Path) -> float:
+    return media.probe(f)["duration"]
+
+
+def spectral_denoise(x: np.ndarray, words: np.ndarray, log=print, n=2048) -> np.ndarray:
+    """Remove steady room noise (hiss, hum, air conditioning): learn its spectrum from the pauses between
+    words (`words`: 10 ms speech mask), then spectral subtraction with a floor, smoothed in time and
+    frequency so voices stay natural. Chunked: a 3-hour file never holds its whole spectrogram."""
+    hop = n // 4; win = ss.windows.hann(n, sym=False).astype(np.float32)
+    quiet = ~maximum_filter1d(words.astype(np.uint8), 15).astype(bool)          # 70 ms clear of any word
+    idx = np.flatnonzero(quiet)
+    if len(idx) < 100:                                          # wall-to-wall talking: no reliable profile
+        log("audio: no pauses to learn the room noise from - skipping noise removal"); return x
+    pick = idx[np.linspace(0, len(idx) - 1, min(len(idx), 6000)).astype(int)]
+    frames = np.stack([x[i * 480: i * 480 + n] for i in pick if i * 480 + n <= len(x)])
+    noise = np.median(np.abs(np.fft.rfft(frames * win, axis=1)), axis=0).astype(np.float32)
+    noise = uniform_filter1d(noise, 5)
+    floor = 10 ** (-NR_DB / 20)
+    log(f"audio: room noise learned from {len(frames)} pause frames, removing up to {NR_DB:.0f} dB")
+    out = np.zeros_like(x); C = 1 << 22; pad = n
+    for c0 in range(0, len(x), C):
+        a, b = max(0, c0 - pad), min(len(x), c0 + C + pad)
+        seg = x[a:b]
+        L = len(seg); m = int(np.ceil(max(L - n, 0) / hop)) + 1
+        segp = np.pad(seg, (0, (m - 1) * hop + n - L))
+        st = np.lib.stride_tricks.sliding_window_view(segp, n)[::hop][:m] * win
+        X = np.fft.rfft(st, axis=1); mag = np.abs(X) + 1e-9
+        G = np.clip(1 - 1.6 * noise / mag, floor, 1).astype(np.float32)
+        G = uniform_filter1d(G, 3, axis=1)                       # smooth across frequency
+        G = np.maximum(G, uniform_filter1d(G, 3, axis=0))        # and time (no "musical" chirps)
+        y = np.fft.irfft(X * G, n, axis=1).astype(np.float32) * win
+        rec = np.zeros(len(segp), np.float32); wsum = np.zeros(len(segp), np.float32)
+        for k in range(m):
+            rec[k * hop:k * hop + n] += y[k]; wsum[k * hop:k * hop + n] += win ** 2
+        rec = rec[:L] / np.maximum(wsum[:L], 1e-3)
+        e = min(len(x), c0 + C)
+        out[c0:e] = rec[c0 - a:e - a]
+    return out
+
+
 def level(proj: Project, path: np.ndarray, segs, log=print, src: Path | None = None) -> Path:
-    """Raise non-host speakers toward the host's level (only while they speak), clarity EQ, light denoise,
-    then compress + two-pass loudness normalize. Output: float wav on the master timeline."""
+    """Broadcast cleanup for every voice: rumble high-pass, adaptive denoise, presence EQ, de-essing, room tone
+    pulled down between words; quieter speakers raised toward the host (only while they speak); then
+    compress + two-pass loudness normalize. Output: float wav on the master timeline."""
     out = proj.work_dir / "audio" / "master_final.wav"
     if out.exists():
         return out
@@ -161,13 +206,21 @@ def level(proj: Project, path: np.ndarray, segs, log=print, src: Path | None = N
     if not proj.audio.level_guests:
         _loudnorm(src, out, proj.audio.loudness_lufs, proj.audio.true_peak)
         return out
+    H = 480                                                      # 10 ms frames
+    iw_all = np.zeros(int(sync_len(src) * 100) + 1, bool)
+    for s in segs:
+        for a, b, _ in s["words"]:
+            iw_all[int(a * 100):int(np.ceil(b * 100))] = True
     dn = proj.work_dir / "audio" / "master48_dn.wav"
     if not dn.exists():
         tmp = dn.with_name("dn.part.wav")
-        run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-af", "afftdn=nr=10:nf=-50:tn=1", "-c:a", "pcm_f32le", str(tmp)])
+        run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-af", "highpass=f=70,deesser=i=0.35:m=0.5:f=0.5",
+             "-ac", "1", "-c:a", "pcm_f32le", str(tmp)])
+        _, y0 = media.read_wav(tmp)
+        media.write_wav(tmp, SR, spectral_denoise(y0, iw_all, log)); del y0
         tmp.replace(dn)
     _, x = media.read_wav(src); _, xd = media.read_wav(dn); xd = np.pad(xd[:len(x)], (0, max(0, len(x) - len(xd))))
-    H = 480; N10 = len(x) // H                                      # 10 ms frames
+    N10 = len(x) // H
     P = len(proj.people)
     lab = np.repeat(path, 10)[:N10]; lab = np.pad(lab, (0, max(0, N10 - len(lab))), constant_values=P)
     iw = np.zeros(N10, bool)
@@ -188,7 +241,8 @@ def level(proj: Project, path: np.ndarray, segs, log=print, src: Path | None = N
         if m.sum():
             log(f"audio: {p.name} median boost {np.median(g[m]):.1f} dB")
     g = uniform_filter1d(maximum_filter1d(g, 15), 30)
-    gw = uniform_filter1d(guest.astype(np.float32), 20)
+    # room tone between words sits 9 dB lower (smooth 120 ms ramps; laughs/breaths near words are kept)
+    g += (uniform_filter1d(iw.astype(np.float32), 12) - 1) * PAUSE_DB
     A = 10 ** (3.0 / 40); w0 = 2 * np.pi * 3200 / SR; al = np.sin(w0) / 2
     b, a = [1 + al * A, -2 * np.cos(w0), 1 - al * A], [1 + al / A, -2 * np.cos(w0), 1 - al / A]
     sos = np.vstack([ss.tf2sos(np.array(b) / a[0], np.array(a) / a[0]), ss.butter(2, 90, "hp", fs=SR, output="sos")])
@@ -197,8 +251,7 @@ def level(proj: Project, path: np.ndarray, segs, log=print, src: Path | None = N
     for s0 in range(0, len(x), CHUNK):                         # chunked: a 3-hour episode never holds 64-bit copies
         s1 = min(len(x), s0 + CHUNK); xs = np.arange(s0, s1)
         xe, zi = ss.sosfilt(sos, xd[s0:s1], zi=zi)
-        gws = np.interp(xs, tt, gw).astype(np.float32)
-        y[s0:s1] = (x[s0:s1] * (1 - gws) + xe.astype(np.float32) * gws) * (10 ** (np.interp(xs, tt, g) / 20)).astype(np.float32)
+        y[s0:s1] = xe.astype(np.float32) * (10 ** (np.interp(xs, tt, g) / 20)).astype(np.float32)
     del xd
     pre = proj.work_dir / "audio" / "master_leveled_pre.wav"
     media.write_wav(pre, SR, y)

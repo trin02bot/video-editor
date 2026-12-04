@@ -54,8 +54,13 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   useEffect(() => {
     const missing = dels.filter((d) => !urls[d.id]);
     if (!missing.length) return;
-    Promise.all(missing.map(async (d) => [d.id, (await supabase.storage.from("deliverables").createSignedUrl(d.storage_path, 3600)).data?.signedUrl ?? ""] as const))
-      .then((pairs) => setUrls((u) => ({ ...u, ...Object.fromEntries(pairs) })));
+    // two links per file: one to play in the page, one that makes the browser save the file
+    const name = (d: Deliverable) => d.storage_path.split("/").pop() || d.title;
+    Promise.all(missing.map(async (d) => {
+      const b = supabase.storage.from("deliverables");
+      const [play, save] = await Promise.all([b.createSignedUrl(d.storage_path, 3600), b.createSignedUrl(d.storage_path, 3600, { download: name(d) })]);
+      return [[d.id, play.data?.signedUrl ?? ""], [`dl:${d.id}`, save.data?.signedUrl ?? ""]] as const;
+    })).then((pairs) => setUrls((u) => ({ ...u, ...Object.fromEntries(pairs.flat()) })));
   }, [dels, urls]);
 
   const angleOptions = useMemo(() => {
@@ -108,6 +113,8 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
     const last = all[all.length - 1]?.job_id;                    // newest version only
     return { kind, label, items: all.filter((d) => d.job_id === last) };
   }).filter((g) => g.items.length);
+  // "Short03_Why_You_Have_to_Bet" -> "Why You Have to Bet"
+  const clipTitle = (t: string, i: number) => t.replace(/^Short\d+_?/i, "").replace(/_/g, " ").trim() || `Clip ${i + 1}`;
   const size = (b: number | null) => (b ? (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`) : "");
   return (
     <>
@@ -147,10 +154,10 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
                 <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
                   <strong>{g.label}</strong><span className="badge ready">16:9</span>
                 </div>
-                {urls[d.id] && <video className="thumb" controls preload="metadata" src={urls[d.id]} />}
+                {urls[d.id] && <video className="thumb" controls playsInline preload="metadata" src={`${urls[d.id]}#t=0.1`} />}
                 <div className="row" style={{ justifyContent: "space-between", marginTop: 12 }}>
                   <span className="mono dim" style={{ fontSize: 13 }}>{size(d.bytes)}</span>
-                  {urls[d.id] && <a className="btn ghost" href={urls[d.id]} download><Icon name="download" size={16} />Download</a>}
+                  {urls[`dl:${d.id}`] && <a className="btn ghost" href={urls[`dl:${d.id}`]}><Icon name="download" size={16} />Download</a>}
                 </div>
               </div>
             )))}
@@ -158,14 +165,20 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         )}
         {outputs.filter((g) => g.kind === "short").map((g) => (
           <div className="card" key={g.kind}>
-            <div className="row" style={{ justifyContent: "space-between" }}><strong>Vertical shorts</strong><span className="badge ready">9:16 · {g.items.length} clips</span></div>
-            <div style={{ display: "grid", gap: 14, gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", marginTop: 12 }}>
-              {g.items.map((d) => (
-                <div key={d.id}>
-                  {urls[d.id] && <video className="thumb" style={{ aspectRatio: "9 / 16", objectFit: "cover" }} controls preload="metadata" src={urls[d.id]} />}
-                  <div className="row" style={{ justifyContent: "space-between", marginTop: 6, fontSize: 13 }}>
-                    <span className="muted" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "65%" }}>{d.title}</span>
-                    {urls[d.id] && <a href={urls[d.id]} download aria-label={`Download ${d.title}`}><Icon name="download" size={16} /></a>}
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <strong>Vertical clips</strong>
+              <span className="badge ready">9:16 · {g.items.length} {g.items.length === 1 ? "clip" : "clips"}{working ? " · more on the way" : ""}</span>
+            </div>
+            <div style={{ display: "grid", gap: 18, gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", marginTop: 14 }}>
+              {g.items.map((d, i) => (
+                <div key={d.id} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {urls[d.id]
+                    ? <video className="thumb" style={{ aspectRatio: "9 / 16", objectFit: "cover", background: "#000" }} controls playsInline preload="metadata" src={`${urls[d.id]}#t=0.1`} />
+                    : <div className="thumb" style={{ aspectRatio: "9 / 16" }} />}
+                  <strong style={{ fontSize: 14, lineHeight: 1.3 }}>{clipTitle(d.title, i)}</strong>
+                  <div className="row" style={{ justifyContent: "space-between" }}>
+                    <span className="mono dim" style={{ fontSize: 12 }}>{size(d.bytes)}</span>
+                    {urls[`dl:${d.id}`] && <a className="btn ghost" href={urls[`dl:${d.id}`]} aria-label={`Download ${clipTitle(d.title, i)}`}><Icon name="download" size={16} />Download</a>}
                   </div>
                 </div>
               ))}
@@ -177,7 +190,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
           <table><tbody>
             {outputs.filter((g) => !["episode", "trailer", "short"].includes(g.kind)).flatMap((g) => g.items.map((d) => (
               <tr key={d.id}><td>{g.label}</td><td className="muted">{d.title}</td><td className="mono dim">{size(d.bytes)}</td>
-                <td style={{ textAlign: "right" }}>{urls[d.id] && <a href={urls[d.id]} download>Download</a>}</td></tr>
+                <td style={{ textAlign: "right" }}>{urls[`dl:${d.id}`] && <a href={urls[`dl:${d.id}`]}>Download</a>}</td></tr>
             )))}
           </tbody></table>
         </div>

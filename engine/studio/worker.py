@@ -163,7 +163,9 @@ def project_yaml(job, pdir: Path, quick: bool = False) -> Path:
                   "guest_subline": p.get("guest_subline", "")},
         "edit": {"angles": p.get("angles") or [], "removals": p.get("removals") or []},
         "audio": {"mix": out.get("audio_mix", "auto"), "main": out.get("audio_main", "") or ""},
-        "outputs": {k: v for k, v in out.items() if k in config.Outputs.__dataclass_fields__},
+        "outputs": {**{k: v for k, v in out.items() if k in config.Outputs.__dataclass_fields__},
+                    # the show's default name-tag style, with this episode's own choices on top
+                    "lower_thirds": {**(bk.get("lower_thirds") or {}), **(out.get("lower_thirds") or {})}},
     }
     f = pdir / ("inspect.yaml" if quick else "project.yaml"); f.write_text(yaml.safe_dump(cfg, sort_keys=False))
     return f
@@ -182,8 +184,8 @@ def sync_status(job_id: str, status_file: Path, stop: threading.Event):
 
 
 KIND_OF = {"episode": "episode", "trailer": "trailer", "transcript": "transcript", "srt": "srt", "post_captions": "post_captions",
-           "youtube": "youtube"}
-CTYPE = {".mp4": "video/mp4", ".mov": "video/quicktime", ".txt": "text/plain", ".srt": "application/x-subrip", ".jpg": "image/jpeg"}
+           "youtube": "youtube", "clips_zip": "clips_zip"}
+CTYPE = {".zip": "application/zip", ".mp4": "video/mp4", ".mov": "video/quicktime", ".txt": "text/plain", ".srt": "application/x-subrip", ".jpg": "image/jpeg"}
 
 
 def publish(job, proj, outputs: dict, done: set | None = None):

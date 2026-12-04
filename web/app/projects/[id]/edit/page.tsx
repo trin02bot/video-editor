@@ -9,6 +9,7 @@ import Processing from "@/components/Processing";
 import TranscriptEditor, { type Word } from "@/components/TranscriptEditor";
 import VideoEditor, { type Tag } from "@/components/VideoEditor";
 import LowerThirds, { type LTStyle } from "@/components/LowerThirds";
+import { settingsSnapshot } from "@/lib/guide";
 
 /** Full-screen editing for a finished episode: cuts on the video or the transcript, name tags, tag style. */
 export default function EditPage({ params }: { params: { id: string } }) {
@@ -79,7 +80,9 @@ export default function EditPage({ params }: { params: { id: string } }) {
   async function apply() {
     if (working) return;
     setDirty(false);
-    await supabase.from("jobs").insert({ project_id: p!.id, kind: "full", params: { reason: "manual edit" } }); load();
+    const { error } = await supabase.from("jobs").insert({ project_id: p!.id, kind: "full", params: { reason: "manual edit", settings: settingsSnapshot(p!, cams, people) } });
+    if (error) setSaved("That didn't start. Please try again.");
+    load();
   }
 
   const applyBar = (

@@ -1,8 +1,9 @@
 import "./globals.css";
+import { APP_NAME, APP_TAGLINE, POWERED_BY } from "@/lib/brand";
 import type { ReactNode } from "react";
 import AppShell from "@/components/AppShell";
 
-export const metadata = { title: "ShowRunner AI", description: "AI video editing for podcasts and shows. Powered by Tubbs Marketing." };
+export const metadata = { title: APP_NAME, description: `${APP_TAGLINE} Powered by ${POWERED_BY}.` };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (

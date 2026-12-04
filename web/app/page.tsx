@@ -1,30 +1,28 @@
 "use client";
 import { useEffect, useState } from "react";
+import { APP_NAME } from "@/lib/brand";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/useAuth";
 import Icon from "@/components/Icon";
 import { projectStatus, gb } from "@/lib/status";
 import type { Job, Project } from "@/lib/types";
+import { firstName, loadAccount, type Account } from "@/lib/account";
 
-const INCLUDED = 100e9; // storage included in the Supabase Pro plan
 
 export default function Dashboard() {
   const uid = useAuth();
   const [projects, setProjects] = useState<Project[]>([]);
   const [jobs, setJobs] = useState<Record<string, Job>>({});
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
-  const [used, setUsed] = useState<number | null>(null);
-  const [name, setName] = useState("");
+  const [acct, setAcct] = useState<Account | null>(null);
 
   useEffect(() => {
     if (!uid) return;
-    supabase.auth.getUser().then(({ data }) => setName((data.user?.email ?? "").split("@")[0]));
+    loadAccount().then(setAcct);
     (async () => {
-      const [{ data: ps }, { data: js }, { data: cams }, { data: files }, { data: dels }] = await Promise.all([
+      const [{ data: ps }, { data: js }, { data: dels }] = await Promise.all([
         supabase.from("projects").select("*").order("created_at", { ascending: false }),
         supabase.from("jobs").select("id, project_id, kind, status, stage, progress, error, created_at").order("created_at", { ascending: false }).limit(300),   // no logs: they are large
-        supabase.from("cameras").select("id, project_id"),
-        supabase.from("files").select("camera_id, bytes"),
         supabase.from("deliverables").select("project_id, kind, title, storage_path, bytes, created_at").order("created_at", { ascending: false }),
       ]);
       // projects being deleted disappear right away
@@ -37,11 +35,6 @@ export default function Dashboard() {
         if (!cur || (j.status === "running" && cur.status !== "running")) latest[j.project_id] = j;
       }
       setJobs(latest);
-      // storage: footage still kept + deliverables
-      const camProject = Object.fromEntries((cams ?? []).map((c) => [c.id, c.project_id]));
-      const gone = new Set(list.filter((p) => p.footage_deleted_at).map((p) => p.id));
-      const footage = (files ?? []).reduce((s, f) => s + (gone.has(camProject[f.camera_id]) ? 0 : f.bytes ?? 0), 0);
-      setUsed(footage + (dels ?? []).reduce((s, d) => s + (d.bytes ?? 0), 0));
       // thumbnails: each project's latest camera frame
       const pick: Record<string, string> = {};
       for (const d of dels ?? []) if (d.kind === "inspect" && !pick[d.project_id]) pick[d.project_id] = d.storage_path;
@@ -54,7 +47,9 @@ export default function Dashboard() {
     })();
   }, [uid]);
 
-  const pct = used === null ? 0 : Math.min(100, (used / INCLUDED) * 100);
+  const lim = acct?.plan?.episodes_per_month ?? null; const used = acct?.used ?? 0;
+  const pct = lim ? Math.min(100, (used / lim) * 100) : 0;
+  const name = firstName(acct);
   const active = projects.filter((p) => ["queued", "running"].includes(jobs[p.id]?.status ?? "")).length;
   const ready = projects.filter((p) => projectStatus(p.status, jobs[p.id]).cls === "ready").length;
   return (
@@ -70,10 +65,14 @@ export default function Dashboard() {
 
       <div className="grid" style={{ marginTop: 22, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
         <div className="card" style={{ margin: 0 }}>
-          <div className="row" style={{ justifyContent: "space-between" }}><span className="muted">Storage</span><Icon name="database" /></div>
-          <div className="mono" style={{ fontSize: 22, margin: "6px 0 10px" }}>{used === null ? "…" : gb(used)} <span className="dim" style={{ fontSize: 14 }}>/ {gb(INCLUDED)}</span></div>
-          <div className="bar" role="progressbar" aria-label="Storage used" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}><div style={{ width: `${pct}%` }} /></div>
-          <div className="dim" style={{ fontSize: 12, marginTop: 8 }}>Raw footage deletes itself 7 days after delivery.</div>
+          <div className="row" style={{ justifyContent: "space-between" }}><span className="muted">Episodes this month</span><Icon name="film" /></div>
+          <div style={{ fontSize: 22, margin: "6px 0 10px" }}>
+            {!acct ? "…" : lim == null ? <>{used} <span className="dim" style={{ fontSize: 14 }}>· unlimited</span></> : <>{used} of {lim} <span className="dim" style={{ fontSize: 14 }}>used</span></>}
+          </div>
+          {lim != null && <div className="bar" role="progressbar" aria-label="Episodes used this month" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}><div style={{ width: `${pct}%` }} /></div>}
+          <div className="dim" style={{ fontSize: 12, marginTop: 8 }}>
+            {acct?.plan ? <>{acct.plan.name} plan · <a href="/account">{lim != null && used >= lim ? "Upgrade for more" : "Plan & billing"}</a></> : "\u00a0"}
+          </div>
         </div>
         <div className="card" style={{ margin: 0 }}>
           <div className="muted">Projects</div>
@@ -95,7 +94,7 @@ export default function Dashboard() {
       <h2>Recent <em>projects.</em></h2>
       {projects.length === 0 && (
         <div className="card" style={{ textAlign: "center", padding: 40 }}>
-          <p className="muted">No projects yet. Upload your camera files and ShowRunner AI edits the episode for you.</p>
+          <p className="muted">No projects yet. Upload your camera files and {APP_NAME} edits the episode for you.</p>
           <a className="btn" href="/projects/new"><Icon name="upload" />Upload your first show</a>
         </div>
       )}

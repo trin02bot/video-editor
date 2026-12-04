@@ -106,6 +106,12 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     if int(proj.outputs.resolution) >= 2160 and W < 3840:
         S.log("episode: 4K requested but not every camera recorded 4K - delivering 1080p")
     S.stage("sync"); sy = sync.run(proj, S.log)
+    if proj.limit:                                    # preview window: must lie inside the recording
+        dur = sy["master"]["duration"]
+        if proj.limit[0] >= dur - 5:
+            raise ValueError(f"Preview start ({proj.limit[0]/60:.1f} min) is past the end of the recording ({dur/60:.1f} min). Pick earlier minutes.")
+        if proj.limit[1] > dur:
+            proj.limit = (proj.limit[0], dur); S.log(f"preview: end moved to the end of the recording ({dur/60:.1f} min)")
     S.stage("transcribe"); segs = transcribe.run(proj, S.log)
     S.stage("faces"); fc = faces.run(proj, sy, S.log)
     S.stage("speakers"); path = speakers.run(proj, fc, segs, sy, S.log)
@@ -190,6 +196,15 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
         f = proj.out_dir / "shorts" / "Post_Captions.txt"
         f.write_text("\n\n".join(f"--- SHORT {c['n']}: {c['headline']} ---\n{cap}" for c, cap in zip(clips, caps)))
         out["post_captions"] = str(f); S.output("post_captions", str(f))
+    if clips:                                         # every clip (and its post captions) in one download
+        import zipfile
+        z = proj.out_dir / f"{proj.name}_Clips.zip"
+        with zipfile.ZipFile(z, "w", zipfile.ZIP_STORED) as zf:      # videos don't compress further
+            for c in clips:
+                zf.write(c["file"], Path(c["file"]).name)
+            if out.get("post_captions"):
+                zf.write(out["post_captions"], Path(out["post_captions"]).name)
+        out["clips_zip"] = str(z); S.output("clips_zip", str(z))
     S.d.update(stage="done", progress=1.0); S.save()
     (proj.out_dir / "manifest.json").write_text(json.dumps(out, indent=1))
     return out

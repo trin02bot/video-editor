@@ -1,23 +1,49 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import Logo from "@/components/Logo";
 import { Powered } from "@/components/AppShell";
+import { APP_NAME, SUPPORT_EMAIL } from "@/lib/brand";
+
+type Mode = "in" | "up" | "forgot";
 
 export default function Login() {
   const [email, setEmail] = useState(""); const [password, setPassword] = useState("");
-  const [mode, setMode] = useState<"in" | "up">("in"); const [msg, setMsg] = useState("");
+  const [name, setName] = useState(""); const [invite, setInvite] = useState("");
+  const [mode, setMode] = useState<Mode>("in"); const [msg, setMsg] = useState(""); const [ok, setOk] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  // invite links: /login?invite=CODE opens the sign-up form with the code filled in
+  useEffect(() => {
+    const c = new URLSearchParams(location.search).get("invite");
+    if (c) { setInvite(c.toUpperCase()); setMode("up"); }
+  }, []);
+
+  const say = (m: string, good = false) => { setMsg(m); setOk(good); };
   async function go(e: React.FormEvent) {
-    e.preventDefault(); setMsg(""); setBusy(true);
-    const res = mode === "in"
-      ? await supabase.auth.signInWithPassword({ email, password })
-      : await supabase.auth.signUp({ email, password, options: { emailRedirectTo: `${location.origin}/` } });
-    setBusy(false);
-    if (res.error) return setMsg(res.error.message);
-    if (mode === "up" && !res.data.session) return setMsg("Check your email to confirm your account.");
-    location.href = "/";
+    e.preventDefault(); say(""); setBusy(true);
+    try {
+      if (mode === "forgot") {
+        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${location.origin}/reset` });
+        return error ? say(error.message) : say("If that email has an account, a link to set a new password is on its way.", true);
+      }
+      if (mode === "up") {
+        const code = invite.trim().toUpperCase();
+        const { data: valid } = await supabase.rpc("invite_valid", { c: code });
+        if (!valid) return say("That invite code isn't valid or has already been used.");
+        const res = await supabase.auth.signUp({ email, password,
+          options: { emailRedirectTo: `${location.origin}/`, data: { full_name: name.trim(), invite: code } } });
+        if (res.error) return say(/INVITE_REQUIRED|Database error/.test(res.error.message) ? "That invite code isn't valid or has already been used." : res.error.message);
+        if (!res.data.session) return say("Check your email to confirm your account.", true);
+        location.href = "/"; return;
+      }
+      const res = await supabase.auth.signInWithPassword({ email, password });
+      if (res.error) return say(res.error.message === "Invalid login credentials" ? "Wrong email or password." : res.error.message);
+      location.href = "/";
+    } finally { setBusy(false); }
   }
+  const title = mode === "in" ? <>Welcome <em>back.</em></> : mode === "up" ? <>Create your <em>studio.</em></> : <>Reset your <em>password.</em></>;
+  const swap = (m: Mode) => (e: React.MouseEvent) => { e.preventDefault(); setMode(m); say(""); };
   return (
     <div style={{ width: "100%", minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "40px 16px", gap: 28 }}>
       <Logo size={40} />
@@ -25,20 +51,39 @@ export default function Login() {
         {Array.from({ length: 24 }).map((_, i) => <i key={i} style={{ height: `${30 + ((i * 37) % 70)}%` }} />)}
       </div>
       <form className="card" onSubmit={go} style={{ width: "100%", maxWidth: 440, padding: 32, borderRadius: 28 }}>
-        <div className="eyebrow">{mode === "in" ? "Sign in" : "New account"}</div>
-        <h1 style={{ fontSize: 34 }}>{mode === "in" ? <>Welcome <em>back.</em></> : <>Create your <em>studio.</em></>}</h1>
-        <p className="muted" style={{ marginTop: 0 }}>Video editing, engineered. Upload your cameras; ShowRunner AI syncs, cuts and delivers the show.</p>
+        <div className="eyebrow">{mode === "in" ? "Sign in" : mode === "up" ? "New account" : "Forgot password"}</div>
+        <h1 style={{ fontSize: 34 }}>{title}</h1>
+        <p className="muted" style={{ marginTop: 0 }}>
+          {mode === "forgot" ? "Enter your email and we'll send you a link to set a new password."
+            : mode === "up" ? `${APP_NAME} is invite-only for now. Enter the invite code you were given.`
+              : `Video editing, engineered. Upload your cameras; ${APP_NAME} syncs, cuts and delivers the show.`}
+        </p>
+        {mode === "up" && (<>
+          <label htmlFor="name">Your name</label>
+          <input id="name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} required />
+          <label htmlFor="invite">Invite code</label>
+          <input id="invite" className="mono" value={invite} onChange={(e) => setInvite(e.target.value.toUpperCase())} required autoCapitalize="characters" />
+        </>)}
         <label htmlFor="email">Email</label>
         <input id="email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-        <label htmlFor="password">Password</label>
-        <input id="password" type="password" autoComplete={mode === "in" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} />
-        <button type="submit" disabled={busy} style={{ width: "100%", marginTop: 22 }}>{busy ? "One moment…" : mode === "in" ? "Sign in" : "Create account"}</button>
-        <div style={{ marginTop: 16, textAlign: "center" }}>
-          <a href="#" onClick={(e) => { e.preventDefault(); setMode(mode === "in" ? "up" : "in"); setMsg(""); }}>
-            {mode === "in" ? "New here? Create an account" : "Have an account? Sign in"}
-          </a>
+        {mode !== "forgot" && (<>
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
+            <label htmlFor="password">Password</label>
+            {mode === "in" && <a href="#" onClick={swap("forgot")} style={{ fontSize: 13 }}>Forgot password?</a>}
+          </div>
+          <input id="password" type="password" autoComplete={mode === "in" ? "current-password" : "new-password"} value={password}
+            onChange={(e) => setPassword(e.target.value)} required minLength={8} />
+          {mode === "up" && <p className="dim" style={{ fontSize: 12, margin: "6px 0 0" }}>At least 8 characters.</p>}
+        </>)}
+        <button type="submit" disabled={busy} style={{ width: "100%", marginTop: 22 }}>
+          {busy ? "One moment…" : mode === "in" ? "Sign in" : mode === "up" ? "Create account" : "Send reset link"}
+        </button>
+        <div style={{ marginTop: 16, textAlign: "center", display: "grid", gap: 8 }}>
+          {mode !== "in" && <a href="#" onClick={swap("in")}>Back to sign in</a>}
+          {mode === "in" && <a href="#" onClick={swap("up")}>Have an invite code? Create an account</a>}
+          {mode === "in" && <span className="dim" style={{ fontSize: 13 }}>Need access? <a href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`${APP_NAME} access`)}`}>Request an invite</a></span>}
         </div>
-        {msg && <p className={msg.startsWith("Check") ? "ok" : "bad"} role="alert">{msg}</p>}
+        {msg && <p className={ok ? "ok" : "bad"} role="alert">{msg}</p>}
       </form>
       <Powered />
     </div>

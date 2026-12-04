@@ -118,7 +118,11 @@ export default function VideoEditor({ src, keep, fps, removals, onChange, disabl
         <button className="ghost" disabled={disabled} onClick={() => setOut(t)}>Set end{out != null ? ` · ${fmt(out)}` : ""}</button>
         <button className="ghost" disabled={!valid} onClick={() => { seek(Math.max(0, a! - 2)); setPlaySel(true); v.current?.play(); }}>
           Play around it</button>
-        <button disabled={disabled || !valid} onClick={cut}><Icon name="scissors" size={16} />Cut {valid ? `${(b! - a!).toFixed(1)}s` : "selection"}</button>
+        <button disabled={disabled || !valid} onClick={() => {
+          if (valid && b! - a! > 120 && !window.confirm(`This removes ${fmt(b! - a!)} of the episode (${fmt(a!)} to ${fmt(b!)}). Cut it?`)) return;
+          cut();
+        }} style={valid && b! - a! > 120 ? { background: "var(--bad, #ff4d4d)" } : undefined}>
+          <Icon name="scissors" size={16} />{valid ? `Cut ${fmt(b! - a!)}${b! - a! > 120 ? " (long!)" : ""}` : "Cut selection"}</button>
         {(inn != null || out != null) && <button className="ghost" onClick={() => { setIn(null); setOut(null); }}>Clear</button>}
       </div>
       <p className="dim" style={{ fontSize: 13, margin: "10px 0 0" }}>
@@ -129,7 +133,7 @@ export default function VideoEditor({ src, keep, fps, removals, onChange, disabl
           <strong style={{ fontSize: 14 }}>Cuts waiting to be applied</strong>
           {pending.map((x) => (
             <div key={x.i} className="row" style={{ justifyContent: "space-between", padding: "6px 0", borderBottom: "1px solid var(--line)" }}>
-              <button className="ghost" style={{ padding: "4px 8px" }} onClick={() => seek(Math.max(0, x.a! - 2))}>{fmt(x.a!)} – {fmt(x.b!)}</button>
+              <button className="ghost" style={{ padding: "4px 8px" }} onClick={() => seek(Math.max(0, x.a! - 2))}>{fmt(x.a!)} – {fmt(x.b!)} <span className="dim">({fmt(x.b! - x.a!)} removed)</span></button>
               <button className="ghost" disabled={disabled} onClick={() => onChange(removals.filter((_, j) => j !== x.i))}>Restore</button>
             </div>
           ))}

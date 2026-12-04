@@ -99,7 +99,7 @@ def dispatch():
     print(f"{queued} queued job(s): started {want} GPU worker(s)")
 
 
-@app.function(image=light_image, secrets=secrets, volumes={"/data": data}, schedule=modal.Period(hours=1), timeout=30 * 60)
+@app.function(image=light_image, secrets=secrets, volumes={"/data": data}, schedule=modal.Cron("17 * * * *"), timeout=30 * 60)   # fixed time each hour: redeploys do not reset it
 def cleanup():
     """Delete raw footage that is due (FOOTAGE_KEEP_DAYS after delivery, or 'now' from the app)."""
     from pathlib import Path

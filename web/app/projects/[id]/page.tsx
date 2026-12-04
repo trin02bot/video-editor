@@ -9,7 +9,7 @@ import Icon from "@/components/Icon";
 import LazyVideo from "@/components/LazyVideo";
 import DownloadAll from "@/components/DownloadAll";
 import Processing from "@/components/Processing";
-import { projectStatus } from "@/lib/status";
+import { projectStatus, episodeStatus, clock } from "@/lib/status";
 import { friendlyError, lastEditSnapshot, settingsSnapshot } from "@/lib/guide";
 import { loadAccount, type Account } from "@/lib/account";
 import { uploadResumable } from "@/lib/upload";
@@ -40,6 +40,8 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const [preview, setPreview] = useState({ start: 10, end: 12 });
   const [saved, setSaved] = useState("");
   const [tab, setTab] = useState<"results" | "setup" | null>(null);
+  const [tab2, setTab2] = useState<"clips" | "trailer" | "youtube" | "settings" | null>(null);
+  const [tl, setTl] = useState<{ keep: [number, number][]; fps: number; shots: [string, number][] } | null>(null);
   const [acct, setAcct] = useState<Account | null>(null);
   const [notice, setNotice] = useState("");
   const [files, setFiles] = useState<FileRow[]>([]);
@@ -70,8 +72,9 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
     const camIds = (c.data ?? []).map((x: Camera) => x.id);
     if (camIds.length) supabase.from("files").select("id, camera_id, storage_path, original_name, bytes, uploaded, source_url").in("camera_id", camIds).then(({ data }) => setFiles((data ?? []) as FileRow[]));
     setP(a.data); setPeople(b.data ?? []); setCams(c.data ?? []); setJobs(d.data ?? []); setDels(e.data ?? []);
-    const t = await supabase.from("transcripts").select("updated_at").eq("project_id", params.id).maybeSingle();   // tiny: is there a transcript?
+    const t = await supabase.from("transcripts").select("updated_at, keep, keep_fps, shots").eq("project_id", params.id).maybeSingle();   // no words: they're big
     setHasWords(!!t.data);
+    setTl(t.data?.keep ? { keep: t.data.keep as [number, number][], fps: t.data.keep_fps ?? 30, shots: (t.data.shots as [string, number][] | null) ?? [] } : null);
   }
   useEffect(() => {
     if (!uid) return;
@@ -170,7 +173,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
     const { error } = await supabase.from("jobs").insert({ project_id: p!.id, kind, params });
     if (error) setNotice(/PLAN_LIMIT/.test(error.message) ? "You've used all of this month's episodes. Upgrade on Account & billing to start a new one." : "That didn't start. Please try again.");
     load();
-    if (kind !== "inspect") setTab("results");
+    if (kind !== "inspect") { setTab("results"); setTab2(null); }
   }
 
   const st = projectStatus(p.status, job);
@@ -209,7 +212,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
           : !mapped ? "Match the faces in each camera first (Setup, step 01)."
             : outOfEpisodes ? "You've used this month's episodes. Upgrade on Account & billing." : "";
   const retry = failed ? () => queue(failed.kind, { ...(failed.params ?? {}) }) : undefined;
-  const goSetup = (id: string) => { setTab("setup"); setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); };
+  const goSetup = (id: string) => { setTab("setup"); setTab2("settings"); setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); };
   const curTab = tab ?? (outputs.length || (working && job?.kind !== "inspect") ? "results" : "setup");
   type Banner = { tone: "info" | "next" | "ok" | "bad"; text: string; sub?: string; label?: string; on?: () => void; href?: string };
   const banner: Banner | null = gone ? null
@@ -251,159 +254,77 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
     : !(preview.end > preview.start) ? "End must be after the start."
       : preview.end - preview.start > 15 ? "Keep previews to 15 minutes or less." : "";
   const size = (b: number | null) => (b ? (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`) : "");
+  const showName = kit?.show_name ?? "";
+  const status = episodeStatus(p, job, !!eDel);
+  const lengthS = tl ? tl.keep.reduce((n, [a, b]) => n + b - a, 0) / tl.fps : null;
+  const camColors: Record<string, string> = {};
+  const palette = ["#3B8BFF", "#34D399", "#C084FC", "#F472B6", "#22D3EE"];
+  (tl?.shots ?? []).forEach(([c]) => { if (!camColors[c]) camColors[c] = c === "wide" ? "#5B6475" : palette[Object.keys(camColors).filter((k) => k !== "wide").length % palette.length]; });
+  const totalFrames = (tl?.shots ?? []).reduce((n, [, f]) => n + f, 0);
+  const lookName: Record<string, string> = { cinematic: "Cameras matched, cinematic grade", natural: "Cameras matched, natural color", punchy: "Cameras matched, punchy grade", none: "White balance matched" };
+  const clipsG = outputs.find((g) => g.kind === "short");
+  const trailer = latest("trailer");
+  const zip = latest("clips_zip");
+  const curT = (tab2 ?? "clips");
+  const flowStep = !files.length && !video.length ? 0 : unfinished.length ? 0 : !mapped ? 1 : !eDel ? 2 : 3;
+  const bannerShown = banner && (banner.tone !== "ok");
+
   return (
     <>
-      <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+      {/* header */}
+      <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-end", gap: 18 }}>
         <div style={{ minWidth: 0 }}>
-          <div className="eyebrow">{p.episode_label || "Project"}</div>
-          <h1>{p.name}</h1>
-          {p.guest_line && <div className="muted">{p.guest_line}{p.guest_subline ? ` · ${p.guest_subline}` : ""}</div>}
+          <Link href="/" className="muted" style={{ fontSize: 15 }}>{showName || "Your shows"}</Link>
+          <h1 style={{ marginTop: 6 }}>{p.episode_label ? `${p.episode_label} · ` : ""}{p.name}</h1>
+          <div className="row" style={{ gap: 14 }}>
+            <span className={`pill-status ${status.cls}`}>{status.label}</span>
+            {p.guest_line && <span className="muted">with {p.guest_line}</span>}
+            {lengthS ? <span className="muted mono" style={{ fontSize: 14 }}>{clock(lengthS)}</span> : null}
+          </div>
         </div>
-        <span className={`badge ${st.cls}`} style={{ marginTop: 8 }}>{st.label}</span>
+        {eDel && (
+          <div className="row" style={{ gap: 10 }}>
+            <details className="dl-menu" style={{ position: "relative" }}>
+              <summary className="btn ghost" style={{ listStyle: "none" }}><Icon name="download" size={18} />Download</summary>
+              <div className="menu" style={{ top: 52 }}>
+                {urls[`dl:${eDel.id}`] && <a href={urls[`dl:${eDel.id}`]}>Full episode <span className="dim mono" style={{ marginLeft: "auto", fontSize: 12 }}>{size(eDel.bytes)}</span></a>}
+                {zip && urls[`dl:${zip.id}`] && <a href={urls[`dl:${zip.id}`]}>All clips (.zip)</a>}
+                {trailer && urls[`dl:${trailer.id}`] && <a href={urls[`dl:${trailer.id}`]}>Trailer</a>}
+                {sDel && urls[`dl:${sDel.id}`] && <a href={urls[`dl:${sDel.id}`]}>Captions (.srt)</a>}
+                {tDel && urls[`dl:${tDel.id}`] && <a href={urls[`dl:${tDel.id}`]}>Transcript</a>}
+              </div>
+            </details>
+            <Link className="btn" href={`/projects/${p.id}/review`}>{p.review_status === "approved" ? "Review notes" : "Review & approve"}</Link>
+          </div>
+        )}
       </div>
 
-      {banner && (
-        <div className="card row" style={{ justifyContent: "space-between", gap: 14, flexWrap: "wrap", padding: "16px 20px",
-          borderColor: banner.tone === "bad" ? "var(--bad)" : banner.tone === "ok" ? "rgba(74,222,128,.45)" : banner.tone === "next" ? "var(--accent, #2F8BFF)" : undefined }}>
+      {bannerShown && (
+        <div className={`banner ${banner!.tone === "bad" ? "bad" : banner!.tone === "info" ? "info" : ""}`} style={{ marginTop: 24 }}>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontWeight: 700, fontSize: 17, color: banner.tone === "bad" ? "var(--bad)" : undefined }}>{banner.text}</div>
-            {banner.sub && <div className="muted" style={{ fontSize: 14, marginTop: 2 }}>{banner.sub}</div>}
+            <div className="t" style={{ color: banner!.tone === "bad" ? "var(--red)" : undefined }}>{banner!.text}</div>
+            {banner!.sub && <div className="muted" style={{ fontSize: 14, marginTop: 2 }}>{banner!.sub}</div>}
           </div>
-          {banner.label && (banner.href
-            ? <Link className="btn" href={banner.href}>{banner.label}</Link>
-            : <button onClick={banner.on}>{banner.label}</button>)}
+          {banner!.label && (banner!.href ? <Link className="btn" href={banner!.href}>{banner!.label}</Link> : <button onClick={banner!.on}>{banner!.label}</button>)}
+        </div>
+      )}
+      {p.review_status === "changes" && !working && (
+        <div className="banner" style={{ borderColor: "rgba(245,184,75,.45)" }}>
+          <div><div className="t" style={{ color: "var(--amber)" }}>Changes requested</div><div className="muted" style={{ fontSize: 14 }}>Your notes were sent. The updated episode will be ready for review here.</div></div>
+          <Link className="btn ghost" href={`/projects/${p.id}/review`}>See notes</Link>
         </div>
       )}
       {notice && <p className="bad" role="alert">{notice}</p>}
-
       {working && job && <Processing job={job} admin={admin} />}
       {admin && failed && <Processing job={failed} admin onRetry={retry} />}
 
-      <div role="tablist" aria-label="Project sections" className="row" style={{ gap: 6, margin: "18px 0 4px" }}>
-        {(["results", "setup"] as const).map((t) => (
-          <button key={t} role="tab" aria-selected={curTab === t} className={curTab === t ? "" : "ghost"} onClick={() => setTab(t)}>
-            {t === "results" ? <>Results{outputs.length ? ` · ${outputs.reduce((n, g) => n + g.items.length, 0)} files` : ""}</> : <>Setup{!mapped && inspected ? " · needs you" : unapplied ? " · changed" : ""}</>}
-          </button>
-        ))}
-      </div>
-
-      {curTab === "results" && (<>
-      {!outputs.length && (
-        <div className="card"><p className="muted" style={{ margin: 0 }}>{working ? "Your files will appear here as soon as each one is finished." : "Nothing here yet. Your finished episode, trailer, clips and captions will appear here after the edit."}</p></div>
-      )}
-      <div className="card row" style={{ justifyContent: "space-between", padding: "12px 18px" }}>
-        <span className="row muted" style={{ gap: 10, fontSize: 14 }}>
-          <Icon name="database" size={16} />
-          {gone ? <>Raw footage deleted on {fmt(p.footage_deleted_at!)} to save storage. Finished files below are kept. To re-edit, create a new project and upload the footage again.</>
-            : p.footage_delete_at
-              ? (new Date(p.footage_delete_at) <= new Date() ? "Raw footage will be deleted within the hour."
-                : `Raw footage will be deleted automatically on ${fmt(p.footage_delete_at)}. Re-edit before then if you need changes.`)
-              : "Raw footage is kept until 7 days after your last full edit, then deleted automatically."}
-        </span>
-        {!gone && p.footage_delete_at && (
-          <button className="ghost" onClick={deleteFootageNow} style={confirmDelete ? { borderColor: "var(--bad)", color: "var(--bad)" } : undefined}>
-            <Icon name="trash" size={16} />{confirmDelete ? "Click again to delete permanently" : "Delete raw footage now"}
-          </button>
-        )}
-      </div>
-
-      {outputs.length > 0 && (<>
-        <h2>Clips & <em>deliverables.</em></h2>
-        {outputs.filter((g) => g.kind === "episode" || g.kind === "trailer").length > 0 && (
-          <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))" }}>
-            {outputs.filter((g) => g.kind === "episode" || g.kind === "trailer").flatMap((g) => g.items.slice(-1).map((d) => (
-              <div className="card" key={d.id} style={{ margin: 0 }}>
-                <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
-                  <strong>{g.label}</strong><span className="badge ready">16:9</span>
-                </div>
-                {urls[d.id] && <video className="thumb" controls playsInline preload="metadata" src={`${urls[d.id]}#t=0.1`} />}
-                <div className="row" style={{ justifyContent: "space-between", marginTop: 12 }}>
-                  <span className="mono dim" style={{ fontSize: 13 }}>{size(d.bytes)}</span>
-                  <div className="row" style={{ gap: 8 }}>
-                    {g.kind === "episode" && <Link className="btn" href={`/projects/${p.id}/edit`}><Icon name="scissors" size={16} />Edit video</Link>}
-                    {urls[`dl:${d.id}`] && <a className="btn ghost" href={urls[`dl:${d.id}`]}><Icon name="download" size={16} />Download</a>}
-                  </div>
-                </div>
-              </div>
-            )))}
-          </div>
-        )}
-        {outputs.filter((g) => g.kind === "short").map((g) => (
-          <div className="card" key={g.kind}>
-            <div className="row" style={{ justifyContent: "space-between" }}>
-              <span className="row" style={{ gap: 10 }}><strong>Vertical clips</strong>
-                <span className="badge ready">9:16 · {g.items.length} {g.items.length === 1 ? "clip" : "clips"}{working ? " · more on the way" : ""}</span></span>
-              {!working && (() => {
-                const z = latest("clips_zip");
-                const zipOk = z && g.items[0] && z.job_id === g.items[0].job_id;     // the zip from the same edit as these clips
-                return <DownloadAll zipUrl={zipOk ? urls[`dl:${z!.id}`] : undefined} name={p.name.replace(/\W+/g, "_")}
-                  files={g.items.filter((d) => urls[d.id]).map((d) => ({ url: urls[d.id], name: d.storage_path.split("/").pop() || `${d.title}.mp4` }))} />;
-              })()}
-            </div>
-            <div style={{ display: "grid", gap: 18, gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", marginTop: 14 }}>
-              {g.items.map((d, i) => (
-                <div key={d.id} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  {urls[d.id]
-                    ? <LazyVideo className="thumb" style={{ aspectRatio: "9 / 16", objectFit: "cover", background: "#000" }} src={urls[d.id]} />
-                    : <div className="thumb" style={{ aspectRatio: "9 / 16" }} />}
-                  <strong style={{ fontSize: 14, lineHeight: 1.3 }}>{clipTitle(d.title, i)}</strong>
-                  {postCaps[clipNo(d.title)] && (
-                    <div style={{ fontSize: 13, lineHeight: 1.45, whiteSpace: "pre-wrap", background: "var(--panel-2, rgba(127,127,127,.08))", borderRadius: 10, padding: "10px 12px" }}>
-                      <div className="dim" style={{ fontSize: 11, letterSpacing: ".06em", textTransform: "uppercase", marginBottom: 4 }}>Post caption</div>
-                      {postCaps[clipNo(d.title)].text}
-                      <div style={{ marginTop: 8 }}><CopyButton text={postCaps[clipNo(d.title)].text} label="Copy caption" /></div>
-                    </div>
-                  )}
-                  <div className="row" style={{ justifyContent: "space-between" }}>
-                    <span className="mono dim" style={{ fontSize: 12 }}>{size(d.bytes)}</span>
-                    {urls[`dl:${d.id}`] && <a className="btn ghost" href={urls[`dl:${d.id}`]} aria-label={`Download ${clipTitle(d.title, i)}`}><Icon name="download" size={16} />Download</a>}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
-        {yt && (
-          <div className="card">
-            <strong>YouTube</strong>
-            <div style={{ marginTop: 12 }}>
-              <div className="row" style={{ justifyContent: "space-between", gap: 10 }}>
-                <span className="dim" style={{ fontSize: 12, letterSpacing: ".06em", textTransform: "uppercase" }}>Title · {yt.title.length}/100</span>
-                <CopyButton text={yt.title} label="Copy title" />
-              </div>
-              <div style={{ fontSize: 18, fontWeight: 700, margin: "6px 0 16px" }}>{yt.title}</div>
-              <div className="row" style={{ justifyContent: "space-between", gap: 10 }}>
-                <span className="dim" style={{ fontSize: 12, letterSpacing: ".06em", textTransform: "uppercase" }}>Description (with chapters)</span>
-                <CopyButton text={yt.description} label="Copy description" />
-              </div>
-              <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.55, marginTop: 6, maxHeight: 360, overflowY: "auto" }}>{yt.description}</div>
-            </div>
-          </div>
-        )}
-        {tDel && texts[tDel.id] && <TranscriptView text={texts[tDel.id]} download={urls[`dl:${tDel.id}`]} />}
-        {sDel && texts[sDel.id] && <CaptionsView text={texts[sDel.id]} download={urls[`dl:${sDel.id}`]} />}
-        {pDel && texts[pDel.id] && !outputs.some((g) => g.kind === "short") && (
-          <div className="card">
-            <div className="row" style={{ justifyContent: "space-between" }}><strong>Post captions</strong><CopyButton text={texts[pDel.id]} /></div>
-            <pre style={{ whiteSpace: "pre-wrap", marginTop: 12, fontFamily: "inherit" }}>{texts[pDel.id]}</pre>
-          </div>
-        )}
-        {outputs.some((g) => g.kind === "part") && (
-          <div className="card">
-            <strong>Full-quality parts</strong>
-            <span className="dim" style={{ fontSize: 13, marginLeft: 8 }}>the episode in ~5-minute pieces with uncompressed sound, for your own editor</span>
-            <table><tbody>
-              {outputs.filter((g) => g.kind === "part").flatMap((g) => g.items.map((d) => (
-                <tr key={d.id}><td className="muted">{d.title.replace(/_/g, " ")}</td><td className="mono dim">{size(d.bytes)}</td>
-                  <td style={{ textAlign: "right" }}>{urls[`dl:${d.id}`] && <a href={urls[`dl:${d.id}`]}>Download</a>}</td></tr>
-              )))}
-            </tbody></table>
-          </div>
-        )}
-      </>)}
-      </>)}
-
-      {curTab === "setup" && (<>
+      {!eDel ? (<>
+        {/* before the first edit: the setup flow */}
+        <div className="steps" aria-label="Progress">
+          {["Footage uploaded", "Match faces", "Start the edit", "Review & download"].map((x, i) => (
+            <div key={x} className={i < flowStep || (i === 2 && working) ? "done" : i === flowStep ? "now" : ""}>{i + 1}. {x}</div>
+          ))}
+        </div>
       {unfinished.length > 0 && (<>
         <h2 id="uploads">Finish <em>uploading.</em></h2>
         <div className="card">
@@ -621,6 +542,343 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
           <Icon name="trash" size={16} />{confirmProject ? "Click again to delete the whole project" : "Delete project"}
         </button>
       </div>
+      </>) : (<>
+        {/* results */}
+        <div style={{ marginTop: 26 }}>
+          {urls[eDel.id]
+            ? <video className="thumb" style={{ aspectRatio: "16 / 9", borderRadius: 18 }} controls playsInline preload="metadata" src={`${urls[eDel.id]}#t=0.1`} />
+            : <div className="ep-thumb" style={{ borderRadius: 18 }} />}
+          {tl?.shots?.length ? (
+            <div style={{ marginTop: 14 }}>
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <span className="muted" style={{ fontSize: 14 }}>Camera switches, picked by who is talking</span>
+                <span className="legend">{Object.entries(camColors).map(([c, col]) => <span key={c} style={{ ["--c" as string]: col } as React.CSSProperties}>{c === "wide" ? "Wide" : `Cam ${c}`}</span>)}</span>
+              </div>
+              <div className="camstrip" role="img" aria-label={`${tl.shots.length} shots across ${Object.keys(camColors).length} angles`}>
+                {tl.shots.map(([c, f], i) => <i key={i} style={{ flex: f / Math.max(1, totalFrames), background: camColors[c] }} title={c === "wide" ? "Wide" : `Cam ${c}`} />)}
+              </div>
+            </div>
+          ) : null}
+          <div className="tiles">
+            <div><div className="k">Cameras</div><div className="v">{video.length} synced to the sound{tl?.shots?.length ? ` · ${tl.shots.length} cuts` : ""}</div></div>
+            <div><div className="k">Audio</div><div className="v">Cleaned and leveled to broadcast (−16 LUFS)</div></div>
+            <div><div className="k">Color</div><div className="v">{lookName[String(p.outputs?.look ?? "cinematic")] ?? "Cameras matched"}</div></div>
+            <div><div className="k">Captions</div><div className="v">{sDel ? "Every word, speakers labeled" : "Not made for this edit"}</div></div>
+          </div>
+        </div>
+
+        <div className="tabs" role="tablist" aria-label="Episode sections">
+          {([["clips", "Clips", clipsG?.items.length], ["trailer", "Trailer", undefined], ["youtube", "YouTube & captions", undefined], ["settings", "Settings", undefined]] as const).map(([k, label, n]) => (
+            <button key={k} role="tab" aria-selected={curT === k} onClick={() => setTab2(k)}>{label}{n ? <span className="n">{n}</span> : null}{k === "settings" && unapplied ? <span className="n" style={{ color: "var(--amber)" }}>· changed</span> : null}</button>
+          ))}
+        </div>
+
+        {curT === "clips" && (clipsG ? (<>
+          <div className="row" style={{ justifyContent: "flex-end", marginBottom: 14 }}>
+            {!working && <DownloadAll zipUrl={zip && zip.job_id === clipsG.items[0]?.job_id ? urls[`dl:${zip.id}`] : undefined} name={p.name.replace(/\W+/g, "_")}
+              files={clipsG.items.filter((d) => urls[d.id]).map((d) => ({ url: urls[d.id], name: d.storage_path.split("/").pop() || `${d.title}.mp4` }))} />}
+          </div>
+          <div className="clips">
+            {clipsG.items.map((d, i) => {
+              const cap = postCaps[clipNo(d.title)]?.text;
+              return (
+                <div className="clip" key={d.id}>
+                  {urls[d.id] ? <LazyVideo src={urls[d.id]} /> : <div className="ph" />}
+                  <div style={{ fontWeight: 600, marginTop: 12 }}>{clipTitle(d.title, i)}</div>
+                  <div className="acts">
+                    {cap ? <CopyButton text={cap} label="Copy caption" /> : <span />}
+                    {urls[`dl:${d.id}`] && <a className="btn raised" href={urls[`dl:${d.id}`]} aria-label={`Download ${clipTitle(d.title, i)}`}><Icon name="download" size={18} /></a>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>) : <p className="muted">{working ? "Clips appear here one by one as they're made." : "No clips in this edit."}</p>)}
+
+        {curT === "trailer" && (trailer && urls[trailer.id] ? (
+          <div style={{ maxWidth: 900 }}>
+            <video className="thumb" style={{ aspectRatio: "16 / 9", borderRadius: 18 }} controls playsInline preload="metadata" src={`${urls[trailer.id]}#t=0.1`} />
+            <div className="row" style={{ marginTop: 12 }}>{urls[`dl:${trailer.id}`] && <a className="btn ghost" href={urls[`dl:${trailer.id}`]}><Icon name="download" size={16} />Download trailer</a>}</div>
+          </div>
+        ) : <p className="muted">{working ? "The trailer is made after the episode." : "No trailer in this edit."}</p>)}
+
+        {curT === "youtube" && (<>
+        {yt && (
+          <div className="card">
+            <strong>YouTube</strong>
+            <div style={{ marginTop: 12 }}>
+              <div className="row" style={{ justifyContent: "space-between", gap: 10 }}>
+                <span className="dim" style={{ fontSize: 12, letterSpacing: ".06em", textTransform: "uppercase" }}>Title · {yt.title.length}/100</span>
+                <CopyButton text={yt.title} label="Copy title" />
+              </div>
+              <div style={{ fontSize: 18, fontWeight: 700, margin: "6px 0 16px" }}>{yt.title}</div>
+              <div className="row" style={{ justifyContent: "space-between", gap: 10 }}>
+                <span className="dim" style={{ fontSize: 12, letterSpacing: ".06em", textTransform: "uppercase" }}>Description (with chapters)</span>
+                <CopyButton text={yt.description} label="Copy description" />
+              </div>
+              <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.55, marginTop: 6, maxHeight: 360, overflowY: "auto" }}>{yt.description}</div>
+            </div>
+          </div>
+        )}
+        {tDel && texts[tDel.id] && <TranscriptView text={texts[tDel.id]} download={urls[`dl:${tDel.id}`]} />}
+        {sDel && texts[sDel.id] && <CaptionsView text={texts[sDel.id]} download={urls[`dl:${sDel.id}`]} />}
+        {pDel && texts[pDel.id] && !outputs.some((g) => g.kind === "short") && (
+          <div className="card">
+            <div className="row" style={{ justifyContent: "space-between" }}><strong>Post captions</strong><CopyButton text={texts[pDel.id]} /></div>
+            <pre style={{ whiteSpace: "pre-wrap", marginTop: 12, fontFamily: "inherit" }}>{texts[pDel.id]}</pre>
+          </div>
+        )}
+        </>)}
+
+        {curT === "settings" && (<>
+          <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+            <Link className="btn ghost" href={`/projects/${p.id}/edit`}><Icon name="scissors" size={16} />Make changes to the video</Link>
+          </div>
+      <div className="card row" style={{ justifyContent: "space-between", padding: "12px 18px" }}>
+        <span className="row muted" style={{ gap: 10, fontSize: 14 }}>
+          <Icon name="database" size={16} />
+          {gone ? <>Raw footage deleted on {fmt(p.footage_deleted_at!)} to save storage. Finished files below are kept. To re-edit, create a new project and upload the footage again.</>
+            : p.footage_delete_at
+              ? (new Date(p.footage_delete_at) <= new Date() ? "Raw footage will be deleted within the hour."
+                : `Raw footage will be deleted automatically on ${fmt(p.footage_delete_at)}. Re-edit before then if you need changes.`)
+              : "Raw footage is kept until 7 days after your last full edit, then deleted automatically."}
+        </span>
+        {!gone && p.footage_delete_at && (
+          <button className="ghost" onClick={deleteFootageNow} style={confirmDelete ? { borderColor: "var(--bad)", color: "var(--bad)" } : undefined}>
+            <Icon name="trash" size={16} />{confirmDelete ? "Click again to delete permanently" : "Delete raw footage now"}
+          </button>
+        )}
+      </div>
+      {unfinished.length > 0 && (<>
+        <h2 id="uploads">Finish <em>uploading.</em></h2>
+        <div className="card">
+          <p className="muted" style={{ marginTop: 0 }}>These files didn't finish. Choose the same file from your computer and the upload continues where it stopped. Keep this page open until it's done.</p>
+          {unfinished.map((f) => {
+            const cam = cams.find((c) => c.id === f.camera_id);
+            return (
+              <div key={f.id} style={{ padding: "10px 0", borderTop: "1px solid var(--line)" }}>
+                <div className="row" style={{ justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                  <span>{cam?.kind === "audio" ? "Audio" : "Camera"} {cam?.label}: <strong>{f.original_name}</strong> <span className="dim">{f.bytes ? `${(f.bytes / 1e9).toFixed(2)} GB` : ""}</span></span>
+                  <label className="btn ghost" style={{ margin: 0 }}>
+                    <Icon name="upload" size={16} />{resumePct[f.id] != null ? `${resumePct[f.id].toFixed(0)}%` : "Choose file"}
+                    <input type="file" hidden accept={cam?.kind === "audio" ? "audio/*" : "video/*,.mov,.mp4,.mxf"} onChange={(e) => { const x = e.target.files?.[0]; if (x) resume(f, x); }} />
+                  </label>
+                </div>
+                {resumePct[f.id] != null && <div className="bar" style={{ marginTop: 8 }}><div style={{ width: `${resumePct[f.id]}%` }} /></div>}
+              </div>
+            );
+          })}
+        </div>
+      </>)}
+      <h2 id="faces"><span className="step">01</span>Who is <em>where.</em></h2>
+      <p className="muted" style={{ marginTop: -4 }}>For each camera, match the numbered faces (left to right) to people, and tick who is facing that camera.</p>
+      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))" }}>
+        {video.map((c) => {
+          const img = inspect.filter((d) => d.title === `inspect_${c.label}`).slice(-1)[0];
+          const slots = Math.max(c.person_order.length, people.length);
+          return (
+            <div className="card" key={c.id} style={{ margin: 0 }}>
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <strong className="row" style={{ gap: 8 }}><Icon name="camera" />Camera {c.label}</strong>
+                {c.master_audio && <span className="badge uploading"><Icon name="mic" size={13} />Main audio</span>}
+              </div>
+              {img && urls[img.id] ? <img className="thumb" src={urls[img.id]} alt={`Camera ${c.label} with numbered faces`} style={{ marginTop: 12 }} />
+                : <div className="thumb" style={{ marginTop: 12, aspectRatio: "16 / 9", display: "grid", placeItems: "center", color: "var(--dim)", fontSize: 13 }}>Face check image appears when processing finishes.</div>}
+              <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))" }}>
+                {Array.from({ length: slots }).map((_, i) => (
+                  <div key={i}>
+                    <label htmlFor={`f-${c.id}-${i}`}>Face {i + 1}</label>
+                    <select id={`f-${c.id}-${i}`} value={c.person_order[i] ?? ""} onChange={(e) => {
+                      const order = [...c.person_order]; order[i] = e.target.value;
+                      const picked = e.target.value && !c.frontal.includes(e.target.value) ? [...c.frontal, e.target.value] : c.frontal;
+                      saveCam(c, { person_order: order.filter(Boolean), frontal: picked.filter((s) => order.includes(s)) });
+                    }}>
+                      <option value="">—</option>
+                      {people.map((x) => <option key={x.slug} value={x.slug}>{x.name}</option>)}
+                    </select>
+                  </div>
+                ))}
+              </div>
+              <label>Facing this camera <span className="dim">(untick anyone shown only from the side or back)</span></label>
+              <div className="row">
+                {people.map((x) => (
+                  <label key={x.slug} className="row" style={{ margin: 0, gap: 8, color: "var(--text)" }}>
+                    <input type="checkbox" checked={c.frontal.includes(x.slug)}
+                      onChange={(e) => saveCam(c, { frontal: e.target.checked ? [...c.frontal, x.slug] : c.frontal.filter((s) => s !== x.slug) })} />
+                    {x.name}
+                  </label>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {audioTracks.length > 0 && (
+        <div className="card">
+          <strong className="row" style={{ gap: 8 }}><Icon name="mic" />Audio recordings</strong>
+          <p className="dim" style={{ fontSize: 13, margin: "4px 0 8px" }}>Synced to the cameras automatically by sound. Each is used for the person it belongs to; a full mix replaces the camera sound.</p>
+          <table><tbody>
+            {audioTracks.map((t, i) => (
+              <tr key={t.id}><td>Audio {i + 1}</td>
+                <td className="muted">{!t.mic_for || t.mic_for === "mix" ? "Full mix / room" : `${people.find((x) => x.slug === t.mic_for)?.name ?? t.mic_for}’s mic`}</td></tr>
+            ))}
+          </tbody></table>
+        </div>
+      )}
+
+      <h2><span className="step">02</span>Camera <em>angles.</em></h2>
+      <div className="card">
+        {angleOptions.length === 0 && <p className="muted">Map the cameras first.</p>}
+        <div style={{ display: "grid", gap: 4, gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}>
+          {angleOptions.map((a) => (
+            <label key={a.id} className="row" style={{ margin: "6px 0", gap: 10, color: "var(--text)" }}>
+              <input type="checkbox" checked={p.angles.includes(a.id)}
+                onChange={(e) => saveProject({ angles: e.target.checked ? [...p.angles, a.id] : p.angles.filter((x) => x !== a.id) })} />
+              {a.label}
+            </label>
+          ))}
+        </div>
+        <p className="dim" style={{ marginBottom: 0, fontSize: 13 }}>Leave all unticked to let {APP_NAME} use every angle.</p>
+      </div>
+
+      <h2><span className="step">03</span>Edit by <em>transcript.</em></h2>
+      <div className="card">
+        {hasWords ? (
+          <div className="row" style={{ justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+            <span className="muted">Cut by tapping words in the transcript, or on the video, on the Edit video page.</span>
+            <Link className="btn" href={`/projects/${p.id}/edit`}><Icon name="scissors" size={16} />Edit video</Link>
+          </div>
+        ) : (<>
+          <p className="muted" style={{ marginTop: 0 }}>The editable transcript appears here after the first edit. Until then, quote the first and last words of a part to remove.</p>
+          {dels.some((d) => d.kind === "episode") && (
+            <button className="ghost" style={{ marginBottom: 14 }} disabled={working || gone} onClick={() => queue("full", { only: ["words"] })}>
+              <Icon name="spark" size={16} />Prepare transcript (takes a few minutes)
+            </button>
+          )}
+          {p.removals.filter((r) => r.start == null).map((r: Removal, i: number) => (
+            <div className="row" key={i} style={{ marginBottom: 10 }}>
+              <Icon name="scissors" />
+              <input aria-label="Cut starts with" style={{ flex: "1 1 200px", width: "auto" }} value={r.phrase_start ?? ""} placeholder="Starts with…" onChange={(e) => savePhraseCuts(p.removals.map((x) => x === r ? { ...x, phrase_start: e.target.value } : x))} />
+              <input aria-label="Cut ends with" style={{ flex: "1 1 200px", width: "auto" }} value={r.phrase_end ?? ""} placeholder="…ends with" onChange={(e) => savePhraseCuts(p.removals.map((x) => x === r ? { ...x, phrase_end: e.target.value } : x))} />
+              <button className="ghost" onClick={() => saveProject({ removals: p.removals.filter((x) => x !== r) })}>Remove</button>
+            </div>
+          ))}
+          <div className="row">
+            <button className="ghost" onClick={() => setP({ ...p, removals: [...p.removals, { phrase_start: "", phrase_end: "" }] })}><Icon name="plus" size={16} />Add a cut</button>
+            <span className="dim" style={{ fontSize: 13 }}>Saved automatically{saved ? " ✓" : ""}</span>
+          </div>
+        </>)}
+      </div>
+
+      <h2 id="settings"><span className="step">04</span>Edit <em>settings.</em></h2>
+      <div className="card">
+        <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))" }}>
+          <div>
+            <label htmlFor="quality">Episode quality</label>
+            <select id="quality" value={String(p.outputs?.resolution ?? 1080)}
+              onChange={(e) => saveProject({ outputs: { ...p.outputs, resolution: +e.target.value } })}>
+              <option value="1080">1080p (faster, smaller files)</option>
+              <option value="2160">4K (needs 4K cameras)</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="look">Color grade</label>
+            <select id="look" value={String(p.outputs?.look ?? "cinematic")}
+              onChange={(e) => saveProject({ outputs: { ...p.outputs, look: e.target.value } })}>
+              <option value="cinematic">Cinematic (rich contrast, warm skin, cool shadows)</option>
+              <option value="natural">Natural (exposure &amp; color fixes only)</option>
+              <option value="punchy">Punchy (bold contrast &amp; color)</option>
+              <option value="none">None (as shot, white balance matched)</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="mainaudio">Main audio</label>
+            <select id="mainaudio" value={String(p.outputs?.audio_main ?? "")}
+              onChange={(e) => saveProject({ outputs: { ...p.outputs, audio_main: e.target.value } })}>
+              <option value="">Automatic (best mic for whoever is talking)</option>
+              {audioTracks.map((t) => (
+                <option key={t.id} value={t.label}>Recording {t.label}{!t.mic_for || t.mic_for === "mix" ? " (full mix)" : ` (${people.find((x) => x.slug === t.mic_for)?.name ?? t.mic_for}’s mic)`} only, episode starts &amp; ends with it</option>
+              ))}
+              {video.map((c) => <option key={c.id} value={c.label}>Camera {c.label} sound only</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="mics">Microphones</label>
+            <select id="mics" disabled={!!p.outputs?.audio_main} value={String(p.outputs?.audio_mix ?? "auto")}
+              onChange={(e) => saveProject({ outputs: { ...p.outputs, audio_mix: e.target.value } })}>
+              <option value="auto">{audioTracks.length ? "Audio recordings + closest camera mic" : "Combine camera mics (closest mic per speaker)"}</option>
+              <option value="master">{audioTracks.length ? "Audio recordings, else main camera" : "Main-sound camera only"}</option>
+            </select>
+          </div>
+        </div>
+        <div style={{ padding: "16px 0", borderTop: "1px solid var(--line)" }}>
+          <strong style={{ display: "block", marginBottom: 10 }}>Name lower thirds</strong>
+          <LowerThirds style={{ ...(kit?.lower_thirds ?? {}), ...((p.outputs?.lower_thirds as LTStyle) ?? {}) }} brandAccent={kitAccent} people={people}
+            showName={kitShow} guestSub={p.guest_subline}
+            onStyle={(lt) => saveProject({ outputs: { ...p.outputs, lower_thirds: lt } })}
+            onTitle={async (person, title) => {
+              setPeople(people.map((x) => (x.id === person.id ? { ...x, title } : x)));
+              await supabase.from("people").update({ title }).eq("id", person.id);
+              setSaved("Saved"); setTimeout(() => setSaved(""), 1500);
+            }} />
+        </div>
+        {/* one main action; the rest under More options */}
+        <div style={{ paddingTop: 16, borderTop: "1px solid var(--line)" }}>
+          <div className="row" style={{ gap: 12, flexWrap: "wrap" }}>
+            <button disabled={!!blockReason} onClick={() => queue("full")}>
+              <Icon name="spark" size={16} />{working ? "Working…" : hasEdit ? "Update edit" : "Start edit"}
+            </button>
+            {unapplied && !working && <span className="badge processing">Changes not applied yet</span>}
+          </div>
+          {blockReason && <p className="dim" style={{ fontSize: 13, margin: "8px 0 0" }}>{blockReason}</p>}
+          {!blockReason && hasEdit && <p className="dim" style={{ fontSize: 13, margin: "8px 0 0" }}>Re-renders only what changed. Updating an episode doesn’t use another episode from your plan.</p>}
+          <details style={{ marginTop: 16 }}>
+            <summary className="muted" style={{ cursor: "pointer" }}>More options</summary>
+            <div style={{ padding: "12px 0 4px", display: "grid", gap: 16 }}>
+              <div>
+                <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                  <span className="muted">Preview minutes</span>
+                  <input aria-label="Preview start minute" type="number" min={0} step={0.5} className="mono" style={{ width: 90 }} value={preview.start} onChange={(e) => setPreview({ ...preview, start: +e.target.value })} />
+                  <span className="muted">to</span>
+                  <input aria-label="Preview end minute" type="number" min={0} step={0.5} className="mono" style={{ width: 90 }} value={preview.end} onChange={(e) => setPreview({ ...preview, end: +e.target.value })} />
+                  <button className="ghost" disabled={!!blockReason || !!previewErr} onClick={() => queue("preview", { start: preview.start * 60, end: preview.end * 60, only: ["episode", "trailer"] })}>Make preview</button>
+                </div>
+                <p className={previewErr ? "bad" : "dim"} style={{ fontSize: 13, margin: "6px 0 0" }}>{previewErr || "A quick test render of a few minutes, to check the look and sound before the full edit."}</p>
+              </div>
+              <div>
+                <button className="ghost" disabled={gone || working} onClick={() => queue("inspect")}>Re-check faces</button>
+                <p className="dim" style={{ fontSize: 13, margin: "6px 0 0" }}>{gone || working ? blockReason : "Run the camera check again, for example after replacing a camera file."}</p>
+              </div>
+              <div>
+                <button className="ghost" disabled={!!blockReason || !hasEdit} onClick={() => queue("redo", { stage: "edit" })}>Rebuild the edit from scratch</button>
+                <p className="dim" style={{ fontSize: 13, margin: "6px 0 0" }}>{!hasEdit ? "Available after the first edit." : "Re-plans every camera switch and re-renders everything. Slower; use Update edit for normal changes."}</p>
+              </div>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <div className="card row" style={{ justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginTop: 32 }}>
+        <span className="muted" style={{ fontSize: 14 }}>Delete this project: its footage, every finished file and its settings. This can’t be undone.</span>
+        <button className="ghost" disabled={working} onClick={deleteProject}
+          style={confirmProject ? { borderColor: "var(--bad)", color: "var(--bad)" } : undefined}>
+          <Icon name="trash" size={16} />{confirmProject ? "Click again to delete the whole project" : "Delete project"}
+        </button>
+      </div>
+        {outputs.some((g) => g.kind === "part") && (
+          <div className="card">
+            <strong>Full-quality parts</strong>
+            <span className="dim" style={{ fontSize: 13, marginLeft: 8 }}>the episode in ~5-minute pieces with uncompressed sound, for your own editor</span>
+            <table><tbody>
+              {outputs.filter((g) => g.kind === "part").flatMap((g) => g.items.map((d) => (
+                <tr key={d.id}><td className="muted">{d.title.replace(/_/g, " ")}</td><td className="mono dim">{size(d.bytes)}</td>
+                  <td style={{ textAlign: "right" }}>{urls[`dl:${d.id}`] && <a href={urls[`dl:${d.id}`]}>Download</a>}</td></tr>
+              )))}
+            </tbody></table>
+          </div>
+        )}
+        </>)}
       </>)}
     </>
   );

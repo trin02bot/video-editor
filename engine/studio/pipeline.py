@@ -141,7 +141,15 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     tags = titles.plan(proj, tw, keep, total)
     if proj.limit is None:                            # final->master map + name tags, for editing the finished video in the app
         tf = proj.work_dir / "timeline.json"
-        tf.write_text(json.dumps({"fps": FPS, "keep": keep, "tags": titles.describe(tags, keep)})); S.output("timeline", str(tf))
+        shots = []                                    # camera per shot on the final timeline, for the app's switch strip
+        for s in edl_tl:
+            parts = s["shot"].split(":"); n = s["k1"] - s["k0"]
+            cam = "wide" if len(parts) > 1 and parts[1] == "wide" else parts[0]
+            if shots and shots[-1][0] == cam:
+                shots[-1][1] += n
+            else:
+                shots.append([cam, n])
+        tf.write_text(json.dumps({"fps": FPS, "keep": keep, "tags": titles.describe(tags, keep), "shots": shots})); S.output("timeline", str(tf))
     S.stage("color"); gains = render.color_match(proj, sy, S.log); render.grade(proj, sy, gains, S.log)
     S.stage("audio"); final_master = audio.level(proj, path, segs, S.log, src=audio.mix_cameras(proj, sy, path, segs, S.log))
     ep_dir = proj.work_dir / "episode"; ep_dir.mkdir(exist_ok=True)

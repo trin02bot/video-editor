@@ -210,7 +210,7 @@ def save_timeline(job, path: str) -> None:
     """Final-time -> master-time map of this edit, so the app can cut the finished video by its own clock."""
     t = json.loads(Path(path).read_text())
     r = http.post(f"{URL}/rest/v1/transcripts", json={"project_id": job["project_id"], "keep": t["keep"], "keep_fps": t["fps"],
-                                                       "keep_job": job["id"], "updated_at": "now()"},
+                                                       "keep_job": job["id"], "tags": t.get("tags") or [], "updated_at": "now()"},
                   headers={"Prefer": "resolution=merge-duplicates,return=minimal"})
     r.raise_for_status()
 

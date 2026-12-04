@@ -215,7 +215,7 @@ def save_words(job, path: str) -> None:
 
 def handle(job):
     busy = [j for j in select("jobs", project_id=job["project_id"], status="running") if j["id"] != job["id"]]
-    if busy and job["kind"] != "inspect":      # same episode already being edited on another machine
+    if busy and job["kind"] not in ("inspect", "audio_check"):      # same episode already being edited on another machine
         update("jobs", job["id"], status="failed", finished_at="now()",
                error="Skipped: this episode is already being edited. Wait for that edit to finish.")
         return
@@ -245,6 +245,12 @@ def handle(job):
     stop = threading.Event()
     t = threading.Thread(target=sync_status, args=(job["id"], proj.work_dir / "status.json", stop), daemon=True); t.start()
     try:
+        if job["kind"] == "audio_check":                # diagnostics only: results go to the job log
+            from . import audiocheck
+            lines: list[str] = []
+            audiocheck.run(proj, lambda m: (lines.append(m), update("jobs", job["id"], stage="audio_check", log=lines[-80:])))
+            update("jobs", job["id"], status="done", progress=1.0, finished_at="now()")
+            return
         if job["kind"] == "inspect":
             try:
                 res = cli.inspect(proj, params.get("at"))

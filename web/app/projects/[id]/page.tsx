@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/useAuth";
@@ -8,7 +9,7 @@ import Processing from "@/components/Processing";
 import TranscriptEditor, { type Word } from "@/components/TranscriptEditor";
 import { projectStatus } from "@/lib/status";
 import { CaptionsView, CopyButton, TranscriptView, parsePostCaptions } from "@/components/TextOutputs";
-import VideoEditor, { type Tag } from "@/components/VideoEditor";
+import type { Tag } from "@/components/VideoEditor";
 import LowerThirds, { type LTStyle } from "@/components/LowerThirds";
 
 const KIND_LABEL: Record<string, string> = {
@@ -183,7 +184,10 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
                 {urls[d.id] && <video className="thumb" controls playsInline preload="metadata" src={`${urls[d.id]}#t=0.1`} />}
                 <div className="row" style={{ justifyContent: "space-between", marginTop: 12 }}>
                   <span className="mono dim" style={{ fontSize: 13 }}>{size(d.bytes)}</span>
-                  {urls[`dl:${d.id}`] && <a className="btn ghost" href={urls[`dl:${d.id}`]}><Icon name="download" size={16} />Download</a>}
+                  <div className="row" style={{ gap: 8 }}>
+                    {g.kind === "episode" && <Link className="btn" href={`/projects/${p.id}/edit`}><Icon name="scissors" size={16} />Edit video</Link>}
+                    {urls[`dl:${d.id}`] && <a className="btn ghost" href={urls[`dl:${d.id}`]}><Icon name="download" size={16} />Download</a>}
+                  </div>
                 </div>
               </div>
             )))}
@@ -257,27 +261,6 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         )}
       </>)}
 
-      {eDel && urls[eDel.id] && (<>
-        <h2>Edit the <em>video.</em></h2>
-        <div className="card">
-          {tl && tl.job === eDel.job_id ? (<>
-            <VideoEditor src={urls[eDel.id]} keep={tl.keep} fps={tl.fps} removals={p.removals} disabled={gone}
-              onChange={(r) => { saveProject({ removals: r }); setCutsDirty(true); }}
-              note="Cuts are made on the original recordings, so the sound and picture stay in sync."
-              people={people} manual={!!lt.manual} tags={lt.manual ? (lt.tags ?? []) : tl.tags}
-              onTags={(tags) => { saveProject({ outputs: { ...p.outputs, lower_thirds: { ...lt, manual: true, tags } } }); setCutsDirty(true); }}
-              onResetTags={() => { const { manual: _m, tags: _t, ...rest } = lt; saveProject({ outputs: { ...p.outputs, lower_thirds: rest } }); setCutsDirty(true); }} />
-            <div className="row" style={{ justifyContent: "space-between", marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--line)", gap: 12, flexWrap: "wrap" }}>
-              <span className="dim" style={{ fontSize: 13 }}>{working ? "An edit is running: mark your cuts and name tags now, then Apply when it finishes." : "Applying re-renders only what changed. Parts, transcript, captions and clips update too."}</span>
-              <button disabled={!mapped || gone || working || !cutsDirty} onClick={() => { setCutsDirty(false); queue("full", { reason: "cuts" }); }}>
-                <Icon name="scissors" size={16} />Apply changes
-              </button>
-            </div>
-          </>) : (
-            <p className="muted" style={{ margin: 0 }}>{working ? "Video editing opens here when the current edit finishes." : "Re-edit once (“Re-edit with new settings”) to turn on video editing for this episode."}</p>
-          )}
-        </div>
-      </>)}
 
       <h2><span className="step">01</span>Who is <em>where.</em></h2>
       <p className="muted" style={{ marginTop: -4 }}>For each camera, match the numbered faces (left to right) to people, and tick who is facing that camera.</p>

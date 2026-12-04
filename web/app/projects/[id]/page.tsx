@@ -192,7 +192,8 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
                     <label htmlFor={`f-${c.id}-${i}`}>Face {i + 1}</label>
                     <select id={`f-${c.id}-${i}`} value={c.person_order[i] ?? ""} onChange={(e) => {
                       const order = [...c.person_order]; order[i] = e.target.value;
-                      saveCam(c, { person_order: order.filter(Boolean) });
+                      const picked = e.target.value && !c.frontal.includes(e.target.value) ? [...c.frontal, e.target.value] : c.frontal;
+                      saveCam(c, { person_order: order.filter(Boolean), frontal: picked.filter((s) => order.includes(s)) });
                     }}>
                       <option value="">—</option>
                       {people.map((x) => <option key={x.slug} value={x.slug}>{x.name}</option>)}
@@ -200,7 +201,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
                   </div>
                 ))}
               </div>
-              <label>Facing this camera</label>
+              <label>Facing this camera <span className="dim">(untick anyone shown only from the side or back)</span></label>
               <div className="row">
                 {people.map((x) => (
                   <label key={x.slug} className="row" style={{ margin: 0, gap: 8, color: "var(--text)" }}>

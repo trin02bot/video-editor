@@ -51,9 +51,12 @@ def _settings_changed(proj: Project, log) -> None:
     """Drop caches whose inputs changed since the last run (output size changes every crop; mic mode the audio)."""
     f = proj.work_dir / "settings.json"
     now = {"size": list(proj.out_size), "mix": proj.audio.mix, "look": proj.outputs.look,
-           "tracks": [[t.id, t.person] for t in proj.audio_tracks]}
+           "tracks": [[t.id, t.person] for t in proj.audio_tracks],
+           "who": [[c.id, c.order, c.frontal] for c in proj.cameras]}
     old = json.loads(f.read_text()) if f.exists() else now
-    if old.get("size") != now["size"]:
+    if f.exists() and old.get("who") != now["who"]:       # older runs didn't record it: re-detect to be safe
+        log("settings: who-is-where changed, re-detecting speakers"); invalidate(proj, "speakers")
+    elif old.get("size") != now["size"]:
         log(f"settings: output size {old.get('size')} -> {now['size']}, re-editing"); invalidate(proj, "edit")
     elif old.get("look", now["look"]) != now["look"]:
         log(f"settings: color look {old.get('look')} -> {now['look']}, re-rendering"); invalidate(proj, "episode"); invalidate(proj, "trailer")

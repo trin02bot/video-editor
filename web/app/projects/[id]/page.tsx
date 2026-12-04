@@ -5,6 +5,7 @@ import { useAuth } from "@/components/useAuth";
 import type { Camera, Deliverable, Job, Person, Project, Removal } from "@/lib/types";
 import Icon from "@/components/Icon";
 import Processing from "@/components/Processing";
+import TranscriptEditor, { type Word } from "@/components/TranscriptEditor";
 import { projectStatus } from "@/lib/status";
 
 const KIND_LABEL: Record<string, string> = {
@@ -19,6 +20,8 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const [cams, setCams] = useState<Camera[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [words, setWords] = useState<Word[] | null>(null);
+  const [cutsDirty, setCutsDirty] = useState(false);
   const [dels, setDels] = useState<Deliverable[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState({ start: 10, end: 12 });
@@ -33,6 +36,8 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
       supabase.from("deliverables").select("*").eq("project_id", params.id).order("created_at"),
     ]);
     setP(a.data); setPeople(b.data ?? []); setCams(c.data ?? []); setJobs(d.data ?? []); setDels(e.data ?? []);
+    const t = await supabase.from("transcripts").select("words").eq("project_id", params.id).maybeSingle();
+    setWords((t.data?.words as Word[] | undefined) ?? null);
   }
   useEffect(() => {
     if (!uid) return;
@@ -98,7 +103,11 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   }
 
   const st = projectStatus(p.status, job);
-  const outputs = Object.entries(KIND_LABEL).filter(([k]) => k !== "inspect").map(([kind, label]) => ({ kind, label, items: dels.filter((d) => d.kind === kind) })).filter((g) => g.items.length);
+  const outputs = Object.entries(KIND_LABEL).filter(([k]) => k !== "inspect").map(([kind, label]) => {
+    const all = dels.filter((d) => d.kind === kind);
+    const last = all[all.length - 1]?.job_id;                    // newest version only
+    return { kind, label, items: all.filter((d) => d.job_id === last) };
+  }).filter((g) => g.items.length);
   const size = (b: number | null) => (b ? (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`) : "");
   return (
     <>
@@ -246,22 +255,38 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         <p className="dim" style={{ marginBottom: 0, fontSize: 13 }}>Leave all unticked to let ShowRunner AI use every angle.</p>
       </div>
 
-      <h2><span className="step">03</span>Cut anything <em>out.</em></h2>
+      <h2><span className="step">03</span>Edit by <em>transcript.</em></h2>
       <div className="card">
-        <p className="muted" style={{ marginTop: 0 }}>Quote the first and last words of the part to remove. The cut lands in the natural pauses around them.</p>
-        {p.removals.map((r: Removal, i: number) => (
-          <div className="row" key={i} style={{ marginBottom: 10 }}>
-            <Icon name="scissors" />
-            <input aria-label="Cut starts with" style={{ flex: "1 1 200px", width: "auto" }} value={r.phrase_start ?? ""} placeholder="Starts with…" onChange={(e) => setP({ ...p, removals: p.removals.map((x, j) => j === i ? { ...x, phrase_start: e.target.value } : x) })} />
-            <input aria-label="Cut ends with" style={{ flex: "1 1 200px", width: "auto" }} value={r.phrase_end ?? ""} placeholder="…ends with" onChange={(e) => setP({ ...p, removals: p.removals.map((x, j) => j === i ? { ...x, phrase_end: e.target.value } : x) })} />
-            <button className="ghost" onClick={() => saveProject({ removals: p.removals.filter((_, j) => j !== i) })}>Remove</button>
+        {words && words.length ? (<>
+          <TranscriptEditor words={words} people={people} removals={p.removals} disabled={gone}
+            onChange={(r) => { saveProject({ removals: r }); setCutsDirty(true); }} />
+          <div className="row" style={{ justifyContent: "space-between", marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--line)" }}>
+            <span className="dim" style={{ fontSize: 13 }}>Applying cuts re-renders only what changed: unchanged shots are reused, and clips containing cut words are dropped from the trailer and shorts.</span>
+            <button disabled={!mapped || gone || working || !cutsDirty} onClick={() => { setCutsDirty(false); queue("full", { reason: "cuts" }); }}>
+              <Icon name="scissors" size={16} />Apply cuts
+            </button>
           </div>
-        ))}
-        <div className="row">
-          <button className="ghost" onClick={() => setP({ ...p, removals: [...p.removals, { phrase_start: "", phrase_end: "" }] })}><Icon name="plus" size={16} />Add a cut</button>
-          <button className="ghost" onClick={() => saveProject({ removals: p.removals.filter((r) => r.phrase_start && r.phrase_end) })}>Save cuts</button>
-          <span className="ok">{saved}</span>
-        </div>
+        </>) : (<>
+          <p className="muted" style={{ marginTop: 0 }}>The editable transcript appears here after the first edit. Until then, quote the first and last words of a part to remove.</p>
+          {dels.some((d) => d.kind === "episode") && (
+            <button className="ghost" style={{ marginBottom: 14 }} disabled={working || gone} onClick={() => queue("full", { only: ["words"] })}>
+              <Icon name="spark" size={16} />Prepare transcript (takes a few minutes)
+            </button>
+          )}
+          {p.removals.filter((r) => r.start == null).map((r: Removal, i: number) => (
+            <div className="row" key={i} style={{ marginBottom: 10 }}>
+              <Icon name="scissors" />
+              <input aria-label="Cut starts with" style={{ flex: "1 1 200px", width: "auto" }} value={r.phrase_start ?? ""} placeholder="Starts with…" onChange={(e) => setP({ ...p, removals: p.removals.map((x) => x === r ? { ...x, phrase_start: e.target.value } : x) })} />
+              <input aria-label="Cut ends with" style={{ flex: "1 1 200px", width: "auto" }} value={r.phrase_end ?? ""} placeholder="…ends with" onChange={(e) => setP({ ...p, removals: p.removals.map((x) => x === r ? { ...x, phrase_end: e.target.value } : x) })} />
+              <button className="ghost" onClick={() => saveProject({ removals: p.removals.filter((x) => x !== r) })}>Remove</button>
+            </div>
+          ))}
+          <div className="row">
+            <button className="ghost" onClick={() => setP({ ...p, removals: [...p.removals, { phrase_start: "", phrase_end: "" }] })}><Icon name="plus" size={16} />Add a cut</button>
+            <button className="ghost" onClick={() => saveProject({ removals: p.removals.filter((r) => r.start != null || (r.phrase_start && r.phrase_end)) })}>Save cuts</button>
+            <span className="ok">{saved}</span>
+          </div>
+        </>)}
       </div>
 
       <h2><span className="step">04</span>The AI <em>edit.</em></h2>

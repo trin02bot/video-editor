@@ -205,6 +205,14 @@ def publish(job, proj, outputs: dict, done: set | None = None):
         done.add(str(f))
 
 
+def save_words(job, path: str) -> None:
+    """Word-level transcript for the app's transcript editor (one row per project, replaced each edit)."""
+    words = json.loads(Path(path).read_text())
+    r = http.post(f"{URL}/rest/v1/transcripts", json={"project_id": job["project_id"], "words": words, "updated_at": "now()"},
+                  headers={"Prefer": "resolution=merge-duplicates,return=minimal"})
+    r.raise_for_status()
+
+
 def handle(job):
     busy = [j for j in select("jobs", project_id=job["project_id"], status="running") if j["id"] != job["id"]]
     if busy and job["kind"] != "inspect":      # same episode already being edited on another machine
@@ -254,7 +262,7 @@ def handle(job):
                 pipeline.invalidate(proj, params.get("stage", "edit"))
             delivered: set = set()
             outputs = pipeline.run(proj, params.get("only"),
-                                   on_output=lambda k, v: publish(job, proj, {k: v}, delivered))
+                                   on_output=lambda k, v: save_words(job, v) if k == "words" else publish(job, proj, {k: v}, delivered))
             publish(job, proj, outputs, delivered)
             outputs = {}
         publish(job, proj, outputs)

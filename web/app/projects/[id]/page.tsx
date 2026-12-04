@@ -7,6 +7,7 @@ import Icon from "@/components/Icon";
 import Processing from "@/components/Processing";
 import TranscriptEditor, { type Word } from "@/components/TranscriptEditor";
 import { projectStatus } from "@/lib/status";
+import { CaptionsView, CopyButton, TranscriptView, parsePostCaptions } from "@/components/TextOutputs";
 
 const KIND_LABEL: Record<string, string> = {
   episode: "Full episode", part: "Full-quality parts", trailer: "Trailer", short: "Shorts",
@@ -63,6 +64,15 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
     })).then((pairs) => setUrls((u) => ({ ...u, ...Object.fromEntries(pairs.flat()) })));
   }, [dels, urls]);
 
+  // transcript, captions and post captions are shown on the page, not just offered as files
+  const [texts, setTexts] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const want = dels.filter((d) => ["transcript", "srt", "post_captions"].includes(d.kind) && urls[d.id] && texts[d.id] === undefined);
+    if (!want.length) return;
+    setTexts((t) => ({ ...t, ...Object.fromEntries(want.map((d) => [d.id, ""])) }));
+    want.forEach((d) => fetch(urls[d.id]).then((r) => (r.ok ? r.text() : "")).then((s) => setTexts((t) => ({ ...t, [d.id]: s }))).catch(() => {}));
+  }, [dels, urls, texts]);
+
   const angleOptions = useMemo(() => {
     const out: { id: string; label: string }[] = [];
     const nm = (s: string) => people.find((x) => x.slug === s)?.name ?? s;
@@ -115,6 +125,10 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   }).filter((g) => g.items.length);
   // "Short03_Why_You_Have_to_Bet" -> "Why You Have to Bet"
   const clipTitle = (t: string, i: number) => t.replace(/^Short\d+_?/i, "").replace(/_/g, " ").trim() || `Clip ${i + 1}`;
+  const latest = (k: string) => outputs.find((g) => g.kind === k)?.items.slice(-1)[0];
+  const tDel = latest("transcript"), sDel = latest("srt"), pDel = latest("post_captions");
+  const postCaps = pDel && texts[pDel.id] ? parsePostCaptions(texts[pDel.id]) : {};
+  const clipNo = (t: string) => +(t.match(/^Short(\d+)/i)?.[1] ?? 0);
   const size = (b: number | null) => (b ? (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`) : "");
   return (
     <>
@@ -176,6 +190,13 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
                     ? <video className="thumb" style={{ aspectRatio: "9 / 16", objectFit: "cover", background: "#000" }} controls playsInline preload="metadata" src={`${urls[d.id]}#t=0.1`} />
                     : <div className="thumb" style={{ aspectRatio: "9 / 16" }} />}
                   <strong style={{ fontSize: 14, lineHeight: 1.3 }}>{clipTitle(d.title, i)}</strong>
+                  {postCaps[clipNo(d.title)] && (
+                    <div style={{ fontSize: 13, lineHeight: 1.45, whiteSpace: "pre-wrap", background: "var(--panel-2, rgba(127,127,127,.08))", borderRadius: 10, padding: "10px 12px" }}>
+                      <div className="dim" style={{ fontSize: 11, letterSpacing: ".06em", textTransform: "uppercase", marginBottom: 4 }}>Post caption</div>
+                      {postCaps[clipNo(d.title)].text}
+                      <div style={{ marginTop: 8 }}><CopyButton text={postCaps[clipNo(d.title)].text} label="Copy caption" /></div>
+                    </div>
+                  )}
                   <div className="row" style={{ justifyContent: "space-between" }}>
                     <span className="mono dim" style={{ fontSize: 12 }}>{size(d.bytes)}</span>
                     {urls[`dl:${d.id}`] && <a className="btn ghost" href={urls[`dl:${d.id}`]} aria-label={`Download ${clipTitle(d.title, i)}`}><Icon name="download" size={16} />Download</a>}
@@ -185,15 +206,26 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
             </div>
           </div>
         ))}
-        <div className="card">
-          <strong>Files</strong>
-          <table><tbody>
-            {outputs.filter((g) => !["episode", "trailer", "short"].includes(g.kind)).flatMap((g) => g.items.map((d) => (
-              <tr key={d.id}><td>{g.label}</td><td className="muted">{d.title}</td><td className="mono dim">{size(d.bytes)}</td>
-                <td style={{ textAlign: "right" }}>{urls[`dl:${d.id}`] && <a href={urls[`dl:${d.id}`]}>Download</a>}</td></tr>
-            )))}
-          </tbody></table>
-        </div>
+        {tDel && texts[tDel.id] && <TranscriptView text={texts[tDel.id]} download={urls[`dl:${tDel.id}`]} />}
+        {sDel && texts[sDel.id] && <CaptionsView text={texts[sDel.id]} download={urls[`dl:${sDel.id}`]} />}
+        {pDel && texts[pDel.id] && !outputs.some((g) => g.kind === "short") && (
+          <div className="card">
+            <div className="row" style={{ justifyContent: "space-between" }}><strong>Post captions</strong><CopyButton text={texts[pDel.id]} /></div>
+            <pre style={{ whiteSpace: "pre-wrap", marginTop: 12, fontFamily: "inherit" }}>{texts[pDel.id]}</pre>
+          </div>
+        )}
+        {outputs.some((g) => g.kind === "part") && (
+          <div className="card">
+            <strong>Full-quality parts</strong>
+            <span className="dim" style={{ fontSize: 13, marginLeft: 8 }}>the episode in ~5-minute pieces with uncompressed sound, for your own editor</span>
+            <table><tbody>
+              {outputs.filter((g) => g.kind === "part").flatMap((g) => g.items.map((d) => (
+                <tr key={d.id}><td className="muted">{d.title.replace(/_/g, " ")}</td><td className="mono dim">{size(d.bytes)}</td>
+                  <td style={{ textAlign: "right" }}>{urls[`dl:${d.id}`] && <a href={urls[`dl:${d.id}`]}>Download</a>}</td></tr>
+              )))}
+            </tbody></table>
+          </div>
+        )}
       </>)}
 
       <h2><span className="step">01</span>Who is <em>where.</em></h2>

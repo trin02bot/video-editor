@@ -83,3 +83,39 @@ def srt(words, out: Path, offset: float = 0.0) -> Path:
         out_l += [str(n), f"{st(a)} --> {st(min(b + 0.3, nb - 0.02))}", txt, ""]
     out.write_text("\n".join(out_l))
     return out
+
+
+def _yt_ts(s: float) -> str:
+    s = int(s)
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+
+def youtube(proj: Project, words, out: Path) -> Path:
+    """YouTube title + description (with chapters and hashtags) for the full episode."""
+    from . import llm
+    tmp = out.with_suffix(".src.txt"); transcript(proj, words, tmp); text = tmp.read_text(); tmp.unlink()
+    minutes = (words[-1][1] if words else 0) / 60
+    r = llm.youtube_meta(proj, text, minutes)
+    b = proj.brand
+    if not r:                                         # heuristic: brand title, opening lines, evenly spaced chapters
+        paras = re.findall(r"^\[([\d:]+)\] ([^:]+): (.*)$", text, re.M)
+        first = " ".join(p[2] for p in paras[:3])[:280]
+        n = max(3, min(8, int(minutes // 6) or 3))
+        idx = [int(i * len(paras) / n) for i in range(n)] if paras else []
+        def secs(t): return sum(int(x) * 60 ** k for k, x in enumerate(reversed(t.split(":"))))
+        chs = [{"start_seconds": 0 if k == 0 else secs(paras[i][0]), "title": " ".join(paras[i][2].split()[:5]).rstrip(".,")}
+               for k, i in enumerate(idx)]
+        r = {"title": " | ".join(x for x in [b.guest_line, b.show_name] if x) or proj.name.replace("_", " "),
+             "description": f"{first}\n\nWatch the full conversation{(' with ' + b.guest_line) if b.guest_line else ''} on {b.show_name}. Subscribe for new episodes.",
+             "chapters": chs, "hashtags": [re.sub(r"\W", "", b.show_name)] if b.show_name else []}
+    chs = sorted(r.get("chapters") or [], key=lambda c: c["start_seconds"])
+    if chs:
+        chs[0]["start_seconds"] = 0
+    lines = ["TITLE", r["title"].strip()[:100], "", "DESCRIPTION", r["description"].strip(), ""]
+    if len(chs) >= 3:
+        lines += ["Chapters"] + [f"{_yt_ts(c['start_seconds'])} {c['title'].strip()}" for c in chs] + [""]
+    tags = [t.strip().lstrip("#").replace(" ", "") for t in r.get("hashtags") or [] if t.strip()]
+    if tags:
+        lines.append(" ".join("#" + t for t in tags[:5]))
+    out.write_text("\n".join(lines).strip() + "\n")
+    return out

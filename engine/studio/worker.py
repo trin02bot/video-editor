@@ -155,7 +155,7 @@ def project_yaml(job, pdir: Path, quick: bool = False) -> Path:
     cfg = {
         "name": "".join(ch if ch.isalnum() else "_" for ch in p["name"]).strip("_") or "episode",
         "work_dir": str(pdir / "work"), "out_dir": str(pdir / "out" / job["id"]),
-        "people": [{"id": x["slug"], "name": x["name"], "role": x["role"]} for x in people],
+        "people": [{"id": x["slug"], "name": x["name"], "role": x["role"], "title": x.get("title") or ""} for x in people],
         "cameras": cfg_cams, "audio_tracks": cfg_tracks,
         "brand": {"show_name": bk.get("show_name", ""), "show_subtitle": bk.get("show_subtitle", ""),
                   "accent": bk.get("accent", "#6EC1FF"), "alert": bk.get("alert", "#FF4D4D"),
@@ -181,7 +181,8 @@ def sync_status(job_id: str, status_file: Path, stop: threading.Event):
             pass
 
 
-KIND_OF = {"episode": "episode", "trailer": "trailer", "transcript": "transcript", "srt": "srt", "post_captions": "post_captions"}
+KIND_OF = {"episode": "episode", "trailer": "trailer", "transcript": "transcript", "srt": "srt", "post_captions": "post_captions",
+           "youtube": "youtube"}
 CTYPE = {".mp4": "video/mp4", ".mov": "video/quicktime", ".txt": "text/plain", ".srt": "application/x-subrip", ".jpg": "image/jpeg"}
 
 
@@ -203,6 +204,24 @@ def publish(job, proj, outputs: dict, done: set | None = None):
         insert("deliverables", project_id=job["project_id"], job_id=job["id"], kind=kind, title=p.stem,
                storage_path=dest, bytes=p.stat().st_size)
         done.add(str(f))
+
+
+def save_timeline(job, path: str) -> None:
+    """Final-time -> master-time map of this edit, so the app can cut the finished video by its own clock."""
+    t = json.loads(Path(path).read_text())
+    r = http.post(f"{URL}/rest/v1/transcripts", json={"project_id": job["project_id"], "keep": t["keep"], "keep_fps": t["fps"],
+                                                       "keep_job": job["id"], "updated_at": "now()"},
+                  headers={"Prefer": "resolution=merge-duplicates,return=minimal"})
+    r.raise_for_status()
+
+
+def on_output(job, proj, key, val, delivered):
+    if key == "words":
+        save_words(job, val)
+    elif key == "timeline":
+        save_timeline(job, val)
+    else:
+        publish(job, proj, {key: val}, delivered)
 
 
 def save_words(job, path: str) -> None:
@@ -268,7 +287,7 @@ def handle(job):
                 pipeline.invalidate(proj, params.get("stage", "edit"))
             delivered: set = set()
             outputs = pipeline.run(proj, params.get("only"),
-                                   on_output=lambda k, v: save_words(job, v) if k == "words" else publish(job, proj, {k: v}, delivered))
+                                   on_output=lambda k, v: on_output(job, proj, k, v, delivered))
             publish(job, proj, outputs, delivered)
             outputs = {}
         publish(job, proj, outputs)

@@ -147,7 +147,8 @@ def render_segments(proj: Project, sync: dict, gains: dict, edl: list[dict], seg
         s = edl[i]; n = s["k1"] - s["k0"]
         # named by content, not position: after a cut, unchanged shots are reused instead of re-rendered
         key = json.dumps([s["shot"], s["k0"], s["k1"], s["crop"], gains.get(s["shot"].split(":")[0]),
-                          cam_grade(proj, s["shot"].split(":")[0]), out_w, out_h, extra_vf, ENC[4], ENC[6]], sort_keys=True)
+                          cam_grade(proj, s["shot"].split(":")[0]), out_w, out_h, extra_vf, ENC[4], ENC[6]]
+                         + ([s["tag"]] if s.get("tag") else []), sort_keys=True)
         f = seg_dir / f"{hashlib.sha1(key.encode()).hexdigest()[:20]}.mp4"
         if f.exists() and f.stat().st_size > 0 and _frames(f) == n:
             return f
@@ -168,6 +169,9 @@ def render_segments(proj: Project, sync: dict, gains: dict, edl: list[dict], seg
             if k:
                 print(f"render: segment {i} retry {k} ({'gpu' if hw else 'cpu'} decode, {level}, {threads} thread)", flush=True)
             vf = f"{pre}crop={w}:{h}:{x}:{y},{col}scale={out_w}:{out_h}:flags=lanczos,setsar=1,{extra_vf}format=yuv420p"
+            if s.get("tag") and level != "raw":             # name lower third over this shot
+                from .titles import overlay_vf
+                vf += overlay_vf(s["tag"], n) + "format=yuv420p"
             try:
                 run(["ffmpeg", "-v", "error", "-y", "-threads", threads] + (["-hwaccel", "cuda"] if hw else []) + inp
                     + ["-frames:v", str(n), "-vf", vf] + (ENC_4K if out_h >= 2160 else ENC) + [str(f)])

@@ -19,6 +19,7 @@ class Person:
     id: str
     name: str
     role: str = "guest"          # "host" or "guest"
+    title: str = ""              # lower-third line under the name (e.g. "Captain, The Salvation Army")
 
 
 @dataclass
@@ -93,6 +94,8 @@ class Outputs:
     transcript: bool = True
     srt: bool = True
     post_captions: bool = True
+    youtube: bool = True                   # YouTube title + description with chapters
+    lower_thirds: dict = field(default_factory=dict)   # {on, name_color, accent, sub_color, box, box_opacity, position}
 
 
 @dataclass

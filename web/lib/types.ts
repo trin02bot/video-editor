@@ -5,7 +5,7 @@ export type Project = {
   footage_delete_at: string | null; footage_deleted_at: string | null;
 };
 export type Removal = { phrase_start?: string; phrase_end?: string; start?: number; end?: number; note?: string };
-export type Person = { id: string; project_id: string; slug: string; name: string; role: "host" | "guest" };
+export type Person = { id: string; project_id: string; slug: string; name: string; role: "host" | "guest"; title?: string };
 export type Camera = { id: string; project_id: string; label: string; master_audio: boolean; person_order: string[]; frontal: string[]; kind: "video" | "audio"; mic_for: string | null };
 export type FileRow = { id: string; camera_id: string; storage_path: string | null; source_url: string | null; original_name: string; bytes: number; position: number; uploaded: boolean };
 export type Job = { id: string; project_id: string; kind: string; params: Record<string, unknown>; status: string; stage: string | null; progress: number; log: string[]; error: string | null; created_at: string };

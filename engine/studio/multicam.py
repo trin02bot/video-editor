@@ -173,7 +173,7 @@ def apply_removals(proj: Project, fc: dict, edl: list[dict], removals, sync) -> 
         kx, ky = int(round(x * FPS)), int(round(y * FPS))
         if ky <= a0 or kx >= a1:
             continue
-        keep.append((t, max(t, kx))); t = ky
+        keep.append((t, max(t, kx))); t = max(t, ky)          # overlapping ranges never re-open cut time
     keep.append((t, a1))
     keep = [(x, y) for x, y in keep if y > x]
     out = []

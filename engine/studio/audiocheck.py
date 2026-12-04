@@ -39,9 +39,9 @@ def stats(x: np.ndarray, sr: int) -> str:
 def run(proj, log=print) -> None:
     a = proj.work_dir / "audio"; a.mkdir(parents=True, exist_ok=True)
     srcs = [(f"camera {c.id}", f) for c in proj.cameras for f in c.files[:1]] + [(f"recording {t.id}", f) for t in proj.audio_tracks for f in t.files]
-    for name, f in srcs:
+    for i, (name, f) in enumerate(srcs):
         log(f"check {name} ({Path(f).name}): {_fmt(f)}")
-        tmp = a / f"check_{Path(f).stem}.wav"
+        tmp = a / f"check_{i:02d}.wav"
         media.run(["ffmpeg", "-v", "error", "-y", "-i", str(f), "-vn", "-t", "600", "-c:a", "pcm_f32le", "-ar", "48000", str(tmp)])
         sr, x = media.read_wav(tmp)
         if x.ndim > 1:

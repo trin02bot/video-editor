@@ -70,12 +70,46 @@ def _aligned_track(proj: Project, sync: dict, cam, n: int, master: np.ndarray, l
     return y, cov
 
 
+def main_source(proj: Project):
+    """The recording or camera the user chose as the only soundtrack, or None for automatic."""
+    want = (proj.audio.main or "").strip()
+    if not want or want == "auto":
+        return None
+    for s in list(proj.audio_tracks) + list(proj.cameras):
+        if s.id == want:
+            return s
+    return None
+
+
+def main_span(proj: Project, sync: dict) -> tuple[float, float] | None:
+    """Master-time span covered by a chosen separate audio recording (the episode is trimmed to it)."""
+    s = main_source(proj)
+    if s is None or s not in proj.audio_tracks:
+        return None
+    rs = [sync["files"][f] for f in s.files if f in sync["files"]]
+    if not rs:
+        return None
+    a = min(r["offset"] for r in rs); b = max(r["offset"] + r["duration"] * (1 + r["slope"]) for r in rs)
+    return a, b
+
+
 def mix_cameras(proj: Project, sync: dict, path: np.ndarray, segs, log=print) -> Path:
     """Combine the camera mics: while a person talks, use the mic that hears them most directly (biggest
     level gap between them and everyone else), loudness-matched to the master, with 60 ms equal-power
     cross-fades at switches. Mics are switched, never summed, so voices never pick up comb-filter echo."""
     src = master48(proj)
     out = proj.work_dir / "audio" / "mixed48.wav"
+    main = main_source(proj)
+    if main is not None:                                # the user picked THE soundtrack: use it alone, nothing mixed in
+        if main is proj.master:
+            log(f"audio: main audio = camera {main.id} (as chosen)"); return src
+        if out.exists():
+            return out
+        _, m = media.read_wav(src)
+        y, cv = _aligned_track(proj, sync, main, len(m), m, log)
+        log(f"audio: main audio = {main.id} ({Path(main.files[0]).name}) only, as chosen - covers {cv.mean()*100:.0f}% of the cameras' time")
+        media.write_wav(out, SR, y)
+        return out
     cams = [c for c in proj.cameras if not c.master_audio]
     ext = list(proj.audio_tracks)                       # recorder / mixer / lav-mic recordings
     if not ext and (proj.audio.mix != "auto" or not cams):   # "master": recordings if any, else the main camera

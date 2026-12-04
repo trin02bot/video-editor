@@ -132,9 +132,20 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
         meta_f.write_text(json.dumps(clips, indent=1))
     P = len(proj.people); results = []
     for n, c in enumerate(clips, 1):
+        try:
+            r = _one_short(proj, sync, fc, path, gains, final_audio, words, out_dir, P, n, c, log)
+        except Exception as e:                       # one bad clip never costs the whole edit
+            log(f"short {n}: skipped ({str(e).splitlines()[0][:160]})"); continue
+        if r:
+            results.append(r)
+    return results
+
+
+def _one_short(proj, sync, fc, path, gains, final_audio, words, out_dir, P, n, c, log):
+    if True:
         sn = snap_clip(c, words, proj.outputs.shorts_max_seconds)
         if not sn:
-            continue
+            return None
         a, b = sn; a = round((a - 0.1) * FPS) / FPS; b = round((b + 0.3) * FPS) / FPS
         tmp = proj.work_dir / f"short{n:02d}"; tmp.mkdir(exist_ok=True)
         edl = []
@@ -162,6 +173,5 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
              "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-pix_fmt", "yuv420p", "-r", str(FPS), "-c:a", "aac", "-b:a", "192k",
              "-shortest", "-movflags", "+faststart", str(f)])
         text = " ".join(w[2] for w in cw)
-        results.append({"n": n, "file": str(f), "headline": titlecase(c["headline"]), "start": a, "end": b, "seconds": round(nf / FPS, 1), "text": text})
         log(f"short {n}: {nf/FPS:.0f}s  {c['headline']}")
-    return results
+        return {"n": n, "file": str(f), "headline": titlecase(c["headline"]), "start": a, "end": b, "seconds": round(nf / FPS, 1), "text": text}

@@ -43,7 +43,9 @@ gpu_image = (
     modal.Image.from_registry("nvidia/cuda:12.6.3-cudnn-runtime-ubuntu24.04", add_python="3.11")
     .apt_install("ffmpeg", "libgl1", "libegl1", "libgles2", "libglib2.0-0")
     .pip_install(*DEPS)
-    .env({"STUDIO_CUDA": "1" if GPU else "0", "STUDIO_MODELS": "/models", "STUDIO_DATA": "/data", "STUDIO_WORKER_NAME": "modal-gpu"})
+    .env({"STUDIO_CUDA": "1" if GPU else "0", "STUDIO_HWDEC": "1" if GPU else "0",   # NVDEC decode (falls back to CPU)
+          "STUDIO_X264_PRESET": "fast",            # ~2x faster than medium; same CRF quality target
+          "STUDIO_MODELS": "/models", "STUDIO_DATA": "/data", "STUDIO_WORKER_NAME": "modal-gpu"})
     # add_local_dir (not add_local_python_source) so the bundled fonts ship with the code
     .add_local_dir(HERE / "studio", "/root/studio")
 )
@@ -62,8 +64,8 @@ BOOT = 3 * 60             # a GPU container needs a minute or two to boot and cl
 @app.function(
     image=gpu_image,
     gpu=GPU,                  # transcription runs on the GPU when set; tracking and x264 encoding use the CPUs
-    cpu=8.0,
-    memory=32768,
+    cpu=32.0,                 # 4K decode/encode and face tracking run in parallel across cores
+    memory=65536,
     timeout=23 * 60 * 60,      # a 3-hour, multi-camera 4K episode on CPU can take many hours (Modal max is 24 h)
     volumes={"/data": data, "/models": models},
     secrets=secrets,

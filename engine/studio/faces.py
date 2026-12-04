@@ -11,6 +11,7 @@ Output per camera (npz, 10 samples/sec on the master timeline):
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import urllib.request
 from pathlib import Path
@@ -38,8 +39,29 @@ def _models() -> dict[str, str]:
     return out
 
 
-def _detect_file(path: str, t_start: float, t_len: float | None, analysis_w: int) -> np.ndarray:
+HWDEC = os.environ.get("STUDIO_HWDEC") == "1"          # decode on the GPU's video engine (NVDEC) when available
+PROCS = int(os.environ.get("STUDIO_FACE_PROCS", max(1, (os.cpu_count() or 4) // 4)))
+
+
+def _detect_parallel(path: str, t_start: float, t_len: float | None, analysis_w: int) -> np.ndarray:
+    """_detect_file over time chunks in parallel processes (each decodes and tracks its own stretch)."""
+    from concurrent.futures import ProcessPoolExecutor
+    import multiprocessing as mpc
+    from . import media
+    total = t_len if t_len else max(0.0, media.probe(path)["duration"] - t_start)
+    n = int(min(PROCS, max(1, total // 120)))
+    if n <= 1:
+        return _detect_file(path, t_start, t_len, analysis_w)
+    step = np.ceil(total / n * RATE) / RATE                     # chunk edges on the analysis frame grid
+    parts = [(path, t_start + k * step, min(step, total - k * step), analysis_w) for k in range(n) if total - k * step > 0]
+    with ProcessPoolExecutor(len(parts), mp_context=mpc.get_context("spawn")) as ex:
+        res = list(ex.map(_detect_file, *zip(*parts)))
+    return np.vstack(res) if res else np.zeros((0, 7), np.float32)
+
+
+def _detect_file(path: str, t_start: float, t_len: float | None, analysis_w: int, hw: bool | None = None) -> np.ndarray:
     """rows: [file_time, cx, cy, w, h, mouth, score] for every detected face."""
+    hw = HWDEC if hw is None else hw
     import cv2
     import mediapipe as mp
     from mediapipe.tasks import python as mpp
@@ -53,7 +75,7 @@ def _detect_file(path: str, t_start: float, t_len: float | None, analysis_w: int
         min_face_detection_confidence=0.3, min_face_presence_confidence=0.3))
     info = media.probe(path)
     W = analysis_w; H = int(round(W * info["height"] / info["width"] / 2)) * 2
-    cmd = ["ffmpeg", "-v", "error", "-ss", f"{t_start:.3f}"] + (["-t", f"{t_len:.3f}"] if t_len else []) + \
+    cmd = ["ffmpeg", "-v", "error"] + (["-hwaccel", "cuda"] if hw else []) + ["-ss", f"{t_start:.3f}"] + (["-t", f"{t_len:.3f}"] if t_len else []) + \
           ["-i", path, "-vf", f"fps={RATE},scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, bufsize=W * H * 3 * 4)
     rows = []; i = 0; C = 192
@@ -78,6 +100,8 @@ def _detect_file(path: str, t_start: float, t_len: float | None, analysis_w: int
             rows.append([t_start + i / RATE, cx / W, cy / H, bb.width / W, bb.height / H, mouth, d.categories[0].score])
         i += 1
     p.wait()
+    if p.returncode and hw:                                     # GPU decode unavailable or failed: CPU decode
+        return _detect_file(path, t_start, t_len, analysis_w, hw=False)
     return np.array(rows, np.float32).reshape(-1, 7)
 
 
@@ -136,7 +160,7 @@ def run(proj: Project, sync: dict, log=print) -> dict[str, dict]:
                         continue
                     ts, tl = a, b - a
                 log(f"faces: camera {cam.id} {Path(f).name}")
-                rows = _detect_file(f, ts, tl, 1280 if _is_4k(f) else 960)
+                rows = _detect_parallel(f, ts, tl, 1280 if _is_4k(f) else 960)
                 rows[:, 0] = rows[:, 0] * (1 + s["slope"]) + s["offset"]          # file time -> master time
                 allrows.append(rows)
             rows = np.vstack(allrows) if allrows else np.zeros((0, 7), np.float32)

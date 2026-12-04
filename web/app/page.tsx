@@ -29,7 +29,11 @@ export default function Dashboard() {
       ]);
       const list = (ps ?? []) as Project[]; setProjects(list);
       const latest: Record<string, Job> = {};
-      for (const j of (js ?? []) as Job[]) if (!latest[j.project_id]) latest[j.project_id] = j;
+      for (const j of (js ?? []) as Job[]) {
+        if ((j.error ?? "").startsWith("Skipped:")) continue;          // duplicate clicks, not real failures
+        const cur = latest[j.project_id];
+        if (!cur || (j.status === "running" && cur.status !== "running")) latest[j.project_id] = j;
+      }
       setJobs(latest);
       // storage: footage still kept + deliverables
       const camProject = Object.fromEntries((cams ?? []).map((c) => [c.id, c.project_id]));

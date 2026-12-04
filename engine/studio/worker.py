@@ -185,8 +185,10 @@ KIND_OF = {"episode": "episode", "trailer": "trailer", "transcript": "transcript
 CTYPE = {".mp4": "video/mp4", ".mov": "video/quicktime", ".txt": "text/plain", ".srt": "application/x-subrip", ".jpg": "image/jpeg"}
 
 
-def publish(job, proj, outputs: dict):
+def publish(job, proj, outputs: dict, done: set | None = None):
+    """Upload outputs and list them as deliverables (skipping files in `done`, which it then extends)."""
     org = select("projects", id=job["project_id"])[0]["org_id"]
+    done = set() if done is None else done
     items = []
     for k, v in outputs.items():
         if isinstance(v, list):
@@ -194,10 +196,13 @@ def publish(job, proj, outputs: dict):
         elif v:
             items.append((KIND_OF.get(k, k), v))
     for kind, f in items:
-        f = Path(f); dest = f"{org}/{job['project_id']}/{job['id']}/{f.name}"
-        upload("deliverables", dest, f, CTYPE.get(f.suffix.lower(), "application/octet-stream"))
-        insert("deliverables", project_id=job["project_id"], job_id=job["id"], kind=kind, title=f.stem,
-               storage_path=dest, bytes=f.stat().st_size)
+        if str(f) in done:
+            continue
+        p = Path(f); dest = f"{org}/{job['project_id']}/{job['id']}/{p.name}"
+        upload("deliverables", dest, p, CTYPE.get(p.suffix.lower(), "application/octet-stream"))
+        insert("deliverables", project_id=job["project_id"], job_id=job["id"], kind=kind, title=p.stem,
+               storage_path=dest, bytes=p.stat().st_size)
+        done.add(str(f))
 
 
 def handle(job):
@@ -225,6 +230,10 @@ def handle(job):
         except fetch.LinkError as e:
             update("jobs", job["id"], status="failed", error=f"Footage link problem: {e}", finished_at="now()")
             update("projects", job["project_id"], status="failed"); return
+    if job["kind"] == "preview":                       # previews work in their own folder: report from there
+        proj.limit = (float(params["start"]), float(params["end"]))
+        proj.work_dir = proj.work_dir / f"preview_{int(proj.limit[0])}_{int(proj.limit[1])}"; proj.work_dir.mkdir(parents=True, exist_ok=True)
+        proj.outputs.parts_max_seconds = 0; proj.name += "_preview"
     stop = threading.Event()
     t = threading.Thread(target=sync_status, args=(job["id"], proj.work_dir / "status.json", stop), daemon=True); t.start()
     try:
@@ -243,11 +252,11 @@ def handle(job):
         else:
             if job["kind"] == "redo":
                 pipeline.invalidate(proj, params.get("stage", "edit"))
-            if job["kind"] == "preview":
-                proj.limit = (float(params["start"]), float(params["end"]))
-                proj.work_dir = proj.work_dir / f"preview_{int(proj.limit[0])}_{int(proj.limit[1])}"; proj.work_dir.mkdir(parents=True, exist_ok=True)
-                proj.outputs.parts_max_seconds = 0; proj.name += "_preview"
-            outputs = pipeline.run(proj, params.get("only"))
+            delivered: set = set()
+            outputs = pipeline.run(proj, params.get("only"),
+                                   on_output=lambda k, v: publish(job, proj, {k: v}, delivered))
+            publish(job, proj, outputs, delivered)
+            outputs = {}
         publish(job, proj, outputs)
         update("jobs", job["id"], status="done", progress=1.0, finished_at="now()")
         update("projects", job["project_id"], status="review")

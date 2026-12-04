@@ -150,10 +150,16 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
         cmd = ["ffmpeg", "-v", "error", "-y"] + inp + ["-filter_complex",
                f"[0:v]{f}[b0];movie={grad}[g];[b0][g]overlay=0:0:format=auto,{','.join(dt + ['format=yuv420p'])}[v]",
                "-map", "[v]", "-frames:v", str(nfr)] + render.ENC + [str(out)]
-        try:
-            run(cmd)
-        except Exception:                                # occasional decoder crash: retry single-threaded
-            run(cmd[:4] + ["-threads", "1", "-filter_threads", "1"] + cmd[4:])
+        simple = [c.replace(f"scale=3840:2160:flags=lanczos,zoompan=z='1+0.07*on/{nfr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps=30",
+                            "scale=1920:1080:flags=lanczos") if isinstance(c, str) else c for c in cmd]
+        ok = False
+        for attempt in (cmd, cmd[:4] + ["-threads", "1", "-filter_threads", "1"] + cmd[4:], simple):
+            try:                                         # ffmpeg can crash on one bite: retry simpler, then drop just that bite
+                run(attempt); ok = True; break
+            except Exception as e:
+                log(f"trailer: bite {i + 1} render failed ({str(e).splitlines()[0][:80]}), retrying")
+        if not ok:
+            log(f"trailer: bite {i + 1} dropped"); continue
         clips.append((out, k0, k1)); starts.append(t_acc); t_acc += nfr / FPS
     card = title_card(proj, fc, sync, tmp)
     render.concat([c for c, _, _ in clips] + [card], tmp / "video.mp4")

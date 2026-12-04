@@ -71,6 +71,29 @@ def _settings_changed(proj: Project, log) -> None:
     f.write_text(json.dumps(now))
 
 
+def _drop_cut_clips(proj: Project, removals, log) -> None:
+    """Content cut from the episode must not survive in the trailer or shorts: forget trailer bites and
+    shorts that overlap a removal (they are re-picked / dropped on this run)."""
+    if not removals:
+        return
+    hit = lambda a, b: any(a < y and b > x for x, y in removals)
+    tb = proj.work_dir / "trailer" / "bites.json"
+    if tb.exists():
+        bites = json.loads(tb.read_text())
+        spans = [(float(b.get("start", b.get("t0", 0))), float(b.get("end", b.get("t1", 0)))) for b in bites if isinstance(b, dict)]
+        if any(hit(a, b) for a, b in spans):
+            shutil.rmtree(proj.work_dir / "trailer", ignore_errors=True); log("trailer: a bite was cut from the episode - re-picking")
+    sj = proj.work_dir / "shorts.json"
+    if sj.exists():
+        clips = json.loads(sj.read_text())
+        keep = [c for c in clips if not hit(float(c.get("start", 0)), float(c.get("end", 0)))]
+        if len(keep) < len(clips):
+            sj.write_text(json.dumps(keep, indent=1))
+            for i in range(1, 51):
+                shutil.rmtree(proj.work_dir / f"short{i:02d}", ignore_errors=True)
+            log(f"shorts: {len(clips) - len(keep)} clip(s) contained cut content - dropped")
+
+
 def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     S = Status(proj, on_output); want = lambda s: only is None or s in only
     _settings_changed(proj, S.log)
@@ -81,8 +104,15 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     S.stage("transcribe"); segs = transcribe.run(proj, S.log)
     S.stage("faces"); fc = faces.run(proj, sy, S.log)
     S.stage("speakers"); path = speakers.run(proj, fc, segs, sy, S.log)
+    if proj.limit is None:                            # word-level transcript for the app's transcript editor
+        P = len(proj.people)
+        lab = lambda a, b: int(path[min(int((a + b) / 2 * 10), len(path) - 1)]) if len(path) else -1
+        ids = [p.id for p in proj.people]
+        words = [[round(a, 3), round(b, 3), t, (lambda k: ids[k] if 0 <= k < P else "")(lab(a, b))] for sg in segs for a, b, t in sg["words"]]
+        wf = proj.work_dir / "words.json"; wf.write_text(json.dumps(words)); S.output("words", str(wf))
     S.stage("edit")
     removals = multicam.removal_ranges(proj, segs)
+    _drop_cut_clips(proj, removals, S.log)
     for a, b in removals:
         S.log(f"edit: removing {a:.2f}-{b:.2f}s ({b-a:.1f}s)")
     edl = multicam.build(proj, fc, path, segs, sy, S.log)

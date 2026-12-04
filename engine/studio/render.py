@@ -141,8 +141,14 @@ def render_segments(proj: Project, sync: dict, gains: dict, edl: list[dict], seg
                     out_w=1920, out_h=1080, extra_vf: str = "", progress=None) -> list[Path]:
     seg_dir.mkdir(parents=True, exist_ok=True)
 
+    import hashlib
+
     def one(i):
-        s = edl[i]; f = seg_dir / f"{i:05d}.mp4"; n = s["k1"] - s["k0"]
+        s = edl[i]; n = s["k1"] - s["k0"]
+        # named by content, not position: after a cut, unchanged shots are reused instead of re-rendered
+        key = json.dumps([s["shot"], s["k0"], s["k1"], s["crop"], gains.get(s["shot"].split(":")[0]),
+                          cam_grade(proj, s["shot"].split(":")[0]), out_w, out_h, extra_vf, ENC[4], ENC[6]], sort_keys=True)
+        f = seg_dir / f"{hashlib.sha1(key.encode()).hexdigest()[:20]}.mp4"
         if f.exists() and f.stat().st_size > 0 and _frames(f) == n:
             return f
         cam = s["shot"].split(":")[0]

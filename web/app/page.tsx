@@ -27,7 +27,9 @@ export default function Dashboard() {
         supabase.from("files").select("camera_id, bytes"),
         supabase.from("deliverables").select("project_id, kind, title, storage_path, bytes, created_at").order("created_at", { ascending: false }),
       ]);
-      const list = (ps ?? []) as Project[]; setProjects(list);
+      // projects being deleted disappear right away
+      const deleting = new Set(((js ?? []) as Job[]).filter((j) => j.kind === "delete" && j.status !== "failed").map((j) => j.project_id));
+      const list = ((ps ?? []) as Project[]).filter((p) => !deleting.has(p.id)); setProjects(list);
       const latest: Record<string, Job> = {};
       for (const j of (js ?? []) as Job[]) {
         if ((j.error ?? "").startsWith("Skipped:")) continue;          // duplicate clicks, not real failures

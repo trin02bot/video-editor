@@ -80,7 +80,10 @@ def pick_shorts(proj: Project, lines: str, n: int, max_s: float, avoid: list[tup
               f"Pick the {n} best moments for vertical shorts. Each is ONE continuous stretch (no jump cuts), "
               f"35-{int(max_s)} seconds, self-contained, starting on a strong first sentence and ending on a complete thought. "
               f"No overlaps. Prioritize contrarian or eye-opening advice, emotional moments, then relatable or funny ones; "
-              f"vary the topics. Never use these ranges (removed from the episode): {avoid}.\n"
+              f"vary the topics. Edit like the social team of a network talk show (The Jennifer Hudson Show, Aspire with "
+              f"Emma Grede): the first sentence must hook on its own with no setup, a story or quotable line the viewer wants "
+              f"to share, and the headline is a short hook a viewer would stop scrolling for (max 7 words, no clickbait "
+              f"lies, no emojis, no hashtags). Never use these ranges (removed from the episode): {avoid}.\n"
               f"Transcript with timestamps in seconds:\n{lines}")
     r = _ask(proj, prompt, schema)
     return r["clips"] if r else None

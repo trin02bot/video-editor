@@ -1,5 +1,6 @@
-"""Vertical 9:16 shorts: one continuous take per clip, cuts only on speaker changes,
-Mel-Robbins-style headline box + clean phrase captions, -14 LUFS."""
+"""Vertical 9:16 shorts in the style of network talk-show clips: one continuous take per clip (cuts only
+between camera angles on speaker changes), a hook title up top, a name tag as the clip opens, word-by-word
+captions lit in the show's accent color, clean broadcast audio at -14 LUFS."""
 from __future__ import annotations
 
 import json
@@ -15,6 +16,9 @@ from .media import FPS, SR, run
 
 FONT_DIR = Path(__file__).parent / "fonts"
 F_HEAD = str(FONT_DIR / "Inter-ExtraBold.otf")
+F_TITLE = str(FONT_DIR / "Inter-Black.otf")
+F_NAME = str(FONT_DIR / "Inter-ExtraBold.otf")
+F_SUB = str(FONT_DIR / "Inter-SemiBold.otf")
 SMALL = {'a', 'an', 'the', 'and', 'but', 'or', 'for', 'nor', 'on', 'at', 'to', 'by', 'of', 'in', 'so', 'is', 'vs'}
 
 
@@ -36,18 +40,63 @@ def _wrap(text, font, size, maxw):
     return lines
 
 
-def headline_png(text: str, out: Path) -> Path:
-    text = titlecase(text); fsz = 78
-    while len(_wrap(text, F_HEAD, fsz, 780)) > 2:
+def _hex(h: str) -> tuple[int, int, int]:
+    h = (h or "#2F8BFF").lstrip("#")
+    try:
+        return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+    except ValueError:
+        return (47, 139, 255)
+
+
+def _shadowed(W, H, draw_fn, blur=10, alpha=170):
+    """Draw text twice: a blurred dark copy (soft drop shadow) under the crisp one."""
+    from PIL import ImageFilter
+    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0)); draw_fn(ImageDraw.Draw(sh), (0, 0, 0, alpha), 0, 4)
+    im = sh.filter(ImageFilter.GaussianBlur(blur)); draw_fn(ImageDraw.Draw(im), None, 0, 0)
+    return im
+
+
+def headline_png(text: str, out: Path, accent=(47, 139, 255)) -> Path:
+    """Talk-show hook title for the top of the frame: bold white, soft shadow, accent rule above it."""
+    text = titlecase(text); fsz = 74
+    while len(_wrap(text, F_TITLE, fsz, 920)) > 3 and fsz > 44:
         fsz -= 4
-    lines = _wrap(text, F_HEAD, fsz, 780); f = ImageFont.truetype(F_HEAD, fsz); lh = int(fsz * 1.18)
-    tw = max(f.getlength(l) for l in lines); px, py = 46, 34
-    W, H = int(tw + 2 * px), int(lh * len(lines) + 2 * py - fsz * 0.12)
+    lines = _wrap(text, F_TITLE, fsz, 920); f = ImageFont.truetype(F_TITLE, fsz); lh = int(fsz * 1.14)
+    W, top = 1080, 40; H = top + 34 + lh * len(lines) + 30
+
+    def draw(d, col, dx, dy):
+        if col is None:
+            d.rounded_rectangle([W / 2 - 60, top, W / 2 + 60, top + 10], radius=5, fill=accent + (255,))
+        for i, l in enumerate(lines):
+            d.text(((W - f.getlength(l)) / 2 + dx, top + 34 + i * lh + dy), l, font=f, fill=col or (255, 255, 255, 255))
+    _shadowed(W, H, draw).save(out)
+    return out
+
+
+def nametag_png(name: str, show: str, out: Path, accent=(47, 139, 255)) -> Path:
+    """Lower-third name tag shown as the clip opens: speaker name over the show name."""
+    fn = ImageFont.truetype(F_NAME, 50); fs = ImageFont.truetype(F_SUB, 32)
+    name = name.strip() or show; show = show.strip() if show.strip() and show.strip() != name else ""
+    tw = int(max(fn.getlength(name), fs.getlength(show.upper()) if show else 0)); px = 34
+    W, H = tw + 2 * px + 14, 74 + (46 if show else 0) + 22
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
-    d.rounded_rectangle([0, 0, W - 1, H - 1], radius=26, fill=(255, 255, 255, 255))
-    for i, l in enumerate(lines):
-        d.text(((W - f.getlength(l)) / 2, py + i * lh - fsz * 0.06), l, font=f, fill=(0, 0, 0, 255))
+    d.rounded_rectangle([0, 0, W - 1, H - 1], radius=18, fill=(12, 12, 14, 190))
+    d.rounded_rectangle([0, 0, 12, H - 1], radius=6, fill=accent + (255,))
+    d.text((px + 12, 16), name, font=fn, fill=(255, 255, 255, 255))
+    if show:
+        d.text((px + 12, 80), show.upper(), font=fs, fill=accent + (255,))
     im.save(out)
+    return out
+
+
+def vignette_png(out: Path) -> Path:
+    """Dark fades top and bottom so titles and captions stay legible on any shot."""
+    if out.exists():
+        return out
+    y = np.arange(1920, dtype=np.float32)
+    a = np.maximum(np.clip((520 - y) / 520, 0, 1) ** 1.6 * 150, np.clip((y - 1180) / 740, 0, 1) ** 1.5 * 165)
+    im = np.zeros((1920, 1080, 4), np.uint8); im[:, :, 3] = a[:, None].astype(np.uint8)
+    Image.fromarray(im, "RGBA").save(out)
     return out
 
 
@@ -63,30 +112,35 @@ def _merge(ws):
     return out
 
 
-def caption_ass(words, out: Path) -> Path:
+def caption_ass(words, out: Path, accent=(47, 139, 255)) -> Path:
+    """Talk-show captions: 1-3 word bursts, white with a heavy outline, the word being said lit in the
+    show's accent color and popped slightly larger."""
     G, g = [], []
     for a, b, w in words:
         g.append([a, b, w]); L = len(" ".join(x[2] for x in g))
-        if re.search(r"[.?!]$", w) or (w.endswith(",") and len(g) >= 2) or len(g) >= 3 or L >= 16:
+        if re.search(r"[.?!]$", w) or (w.endswith(",") and len(g) >= 2) or len(g) >= 3 or L >= 14:
             G.append(g); g = []
     if g:
         G.append(g)
     ts = lambda t: "%d:%02d:%05.2f" % (t // 3600, (t % 3600) // 60, max(0, t) % 60)
-    starts = [max(0, x[0][0] - 0.05) for x in G]
-    for i in range(1, len(starts)):
-        starts[i] = max(starts[i], starts[i - 1] + 0.1)
+    acc = "&H00%02X%02X%02X&" % (accent[2], accent[1], accent[0])
+    clean = lambda w: re.sub(r"[.,]+$", "", w).replace("{", "(").replace("}", ")")
     ev, prev = [], 0.0
-    for i, x in enumerate(G):
-        s = max(starts[i], prev); nxt = starts[i + 1] if i + 1 < len(G) else None
-        e = nxt - 0.02 if nxt is not None and nxt - x[-1][1] < 0.7 else x[-1][1] + 0.3
+    for gi, x in enumerate(G):
+        nxt = G[gi + 1][0][0] - 0.05 if gi + 1 < len(G) else None
+        g_end = x[-1][1] + 0.3 if nxt is None or nxt - x[-1][1] >= 0.7 else nxt
         if nxt is not None:
-            e = min(e, nxt - 0.02)
-        e = max(e, s + 0.06); prev = e + 0.01
-        txt = re.sub(r"[.,]+$", "", " ".join(w[2] for w in x))
-        ev.append(f"Dialogue: 0,{ts(s)},{ts(e)},Cap,,0,0,0,,{txt}")
+            g_end = min(g_end, nxt)
+        for wi, (a, b, w) in enumerate(x):
+            s = max(prev, a - 0.05) if wi == 0 else max(prev, a)
+            e = x[wi + 1][0] if wi + 1 < len(x) else g_end
+            e = max(e, s + 0.05); prev = e
+            pop = r"{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}" if wi == 0 else ""
+            txt = " ".join((r"{\c%s\fscx108\fscy108}%s{\r}" % (acc, clean(t)) if j == wi else clean(t)) for j, (_, _, t) in enumerate(x))
+            ev.append(f"Dialogue: 0,{ts(s)},{ts(e)},Cap,,0,0,0,,{pop}{txt}")
     hdr = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\n[V4+ Styles]\n"
            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-           "Style: Cap,Inter,92,&H00FFFFFF,&H00FFFFFF,&H64000000,&H78000000,-1,0,0,0,100,100,-1,0,1,1.2,3,2,60,60,395,1\n"
+           "Style: Cap,Inter Black,88,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,6,2,2,70,70,610,1\n"
            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
     out.write_text(hdr + "\n".join(ev) + "\n")
     return out
@@ -119,7 +173,7 @@ def snap_clip(c, words, max_s):
     return a, b
 
 
-def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removals, log=print) -> list[dict]:
+def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removals, log=print, on_clip=None) -> list[dict]:
     out_dir = proj.out_dir / "shorts"; out_dir.mkdir(exist_ok=True)
     meta_f = proj.work_dir / "shorts.json"
     words = [(w[0], w[1], w[2]) for s in segs for w in s["words"]]
@@ -138,6 +192,8 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
             log(f"short {n}: skipped ({str(e).splitlines()[0][:160]})"); continue
         if r:
             results.append(r)
+            if on_clip:
+                on_clip(list(results))
     return results
 
 
@@ -153,7 +209,7 @@ def _one_short(proj, sync, fc, path, gains, final_audio, words, out_dir, P, n, c
             pid = proj.people[sp].id
             cam = framing.best_camera_for(proj, pid, t0, t1, sync) or proj.master.id
             edl.append({"k0": int(round(t0 * FPS)), "k1": int(round(t1 * FPS)), "shot": f"{cam}:vertical:{pid}",
-                        "crop": framing.vertical(proj, fc, cam, pid, t0, t1)})
+                        "crop": framing.vertical(proj, fc, cam, pid, t0, t1), "who": sp})
         for i in range(1, len(edl)):
             edl[i]["k0"] = edl[i - 1]["k1"]
         files = render.render_segments(proj, sync, gains, edl, tmp / "seg", 1080, 1920, "eq=contrast=1.05:saturation=0.95,")
@@ -165,11 +221,18 @@ def _one_short(proj, sync, fc, path, gains, final_audio, words, out_dir, P, n, c
              f"afade=t=in:d=0.03,afade=t=out:st={nf/FPS-0.06:.3f}:d=0.06,loudnorm=I=-14:TP=-1:LRA=9,aresample={SR},apad,atrim=end={nf/FPS:.4f}",
              "-ac", "2", "-c:a", "pcm_s16le", str(aw)])
         cw = _merge([[x - edl[0]["k0"] / FPS, y - edl[0]["k0"] / FPS, w] for x, y, w in words if a <= (x + y) / 2 < b])
-        caption_ass(cw, tmp / "caps.ass"); headline_png(c["headline"], tmp / "head.png")
+        acc = _hex(proj.brand.accent); dur = nf / FPS
+        caption_ass(cw, tmp / "caps.ass", acc); headline_png(c["headline"], tmp / "head.png", acc)
+        nametag_png(proj.people[edl[0]["who"]].name, proj.brand.show_name, tmp / "tag.png", acc)
+        vig = vignette_png(proj.work_dir / "short_vignette.png"); t_out = min(4.6, dur - 0.5)
         slug = re.sub(r"[^A-Za-z0-9]+", "_", c["headline"]).strip("_")[:40]
         f = out_dir / f"Short{n:02d}_{slug}.mp4"
-        run(["ffmpeg", "-v", "error", "-y", "-i", str(v), "-i", str(aw), "-i", str(tmp / "head.png"), "-filter_complex",
-             f"[0:v][2:v]overlay=(W-w)/2:1075,ass={tmp/'caps.ass'}:fontsdir={FONT_DIR}[v]", "-map", "[v]", "-map", "1:a",
+        loop = lambda p: ["-loop", "1", "-t", f"{dur:.3f}", "-framerate", str(FPS), "-i", str(p)]
+        run(["ffmpeg", "-v", "error", "-y", "-i", str(v), "-i", str(aw)] + loop(vig) + loop(tmp / "head.png") + loop(tmp / "tag.png") + ["-filter_complex",
+             f"[4:v]format=rgba,fade=t=in:st=0.25:d=0.3:alpha=1,fade=t=out:st={t_out:.2f}:d=0.35:alpha=1[tag];"
+             f"[3:v]format=rgba,fade=t=in:st=0:d=0.25:alpha=1[hd];"
+             f"[0:v][2:v]overlay=0:0[b];[b][hd]overlay=0:150[c];[c][tag]overlay=60:1430:eof_action=pass,"
+             f"ass={tmp/'caps.ass'}:fontsdir={FONT_DIR}[v]", "-map", "[v]", "-map", "1:a",
              "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-pix_fmt", "yuv420p", "-r", str(FPS), "-c:a", "aac", "-b:a", "192k",
              "-shortest", "-movflags", "+faststart", str(f)])
         text = " ".join(w[2] for w in cw)

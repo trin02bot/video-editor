@@ -58,7 +58,7 @@ def _settings_changed(proj: Project, log) -> None:
     f = proj.work_dir / "settings.json"
     now = {"size": list(proj.out_size), "mix": proj.audio.mix, "look": proj.outputs.look,
            "tracks": [[t.id, t.person] for t in proj.audio_tracks],
-           "who": [[c.id, c.order, c.frontal] for c in proj.cameras], "audio_v": 2}
+           "who": [[c.id, c.order, c.frontal] for c in proj.cameras], "audio_v": 2, "clean": 1}
     old = json.loads(f.read_text()) if f.exists() else now
     if f.exists() and old.get("audio_v") != now["audio_v"]:   # channel handling changed: re-extract audio + re-sync
         log("settings: improved audio channel handling - re-extracting sound and re-syncing")
@@ -69,6 +69,8 @@ def _settings_changed(proj: Project, log) -> None:
         log(f"settings: output size {old.get('size')} -> {now['size']}, re-editing"); invalidate(proj, "edit")
     elif old.get("look", now["look"]) != now["look"]:
         log(f"settings: color look {old.get('look')} -> {now['look']}, re-rendering"); invalidate(proj, "episode"); invalidate(proj, "trailer")
+    if f.exists() and old.get("clean") != now["clean"]:        # voice cleanup chain improved: redo the audio master
+        log("settings: improved voice cleanup - redoing audio"); invalidate(proj, "audio")
     if old.get("mix") != now["mix"] or old.get("tracks", now["tracks"]) != now["tracks"]:
         log("settings: microphones changed, redoing audio"); invalidate(proj, "audio")
     f.write_text(json.dumps(now))
@@ -159,7 +161,8 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     if want("shorts") and proj.outputs.shorts:
         S.stage("shorts")
         try:
-            clips = shorts.build(proj, sy, fc, path, segs, gains, final_master, removals, S.log)
+            clips = shorts.build(proj, sy, fc, path, segs, gains, final_master, removals, S.log,
+                                 on_clip=lambda done: S.output("shorts", [c["file"] for c in done]))   # each clip delivered as it's made
         except Exception as e:
             S.log(f"shorts: skipped ({str(e).splitlines()[0][:160]})"); clips = []
         out["shorts"] = [c["file"] for c in clips]; S.output("shorts", out["shorts"])

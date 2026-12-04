@@ -173,8 +173,8 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
     else:
         run(["ffmpeg", "-v", "error", "-y", "-i", str(voice), "-af", f"apad=whole_dur={total:.3f},aformat=channel_layouts=stereo",
              "-c:a", "pcm_s16le", str(mix)])
-    out = proj.out_dir / f"{proj.name}_TRAILER.mov"
-    render.mux(tmp / "video.mp4", mix, out, aac=False)
+    out = proj.out_dir / f"{proj.name}_TRAILER.mp4"           # H.264 + AAC: plays in the browser and on every phone
+    render.mux(tmp / "video.mp4", mix, out)
     log(f"trailer: {len(clips)} lines, {total:.1f}s -> {out.name}")
     return out
 

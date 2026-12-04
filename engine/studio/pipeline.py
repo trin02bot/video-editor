@@ -143,7 +143,7 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     out = {}
     if want("episode") and proj.outputs.full_episode:
         S.stage("episode")
-        edl_r = titles.attach(proj, edl_tl, tags, W, Hh, S.log)
+        edl_r = titles.attach(proj, edl_tl, tags, W, Hh, S.log, fc)
         files = render.render_segments(proj, sy, gains, edl_r, ep_dir / "seg", W, Hh,
                                        progress=lambda p: (S.d.update(progress=(STAGES.index("episode") + p) / len(STAGES)), S.save()))
         video = render.concat(files, ep_dir / "video.mp4")

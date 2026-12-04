@@ -11,9 +11,9 @@ const PRESETS: { label: string; s: LTStyle }[] = [
   { label: "Purple", s: { name_color: "#FFFFFF", accent: "#C8A2FF", sub_color: "#E5D4FF", box: "#2A0F4A", box_opacity: 0.85 } },
 ];
 
-export default function LowerThirds({ style, brandAccent, people, showName, guestSub, onStyle, onTitle }: {
+export default function LowerThirds({ style, brandAccent, people, showName, guestSub, onStyle, onTitle, hidePeople }: {
   style: LTStyle; brandAccent: string; people: Person[]; showName: string; guestSub: string;
-  onStyle: (s: LTStyle) => void; onTitle: (p: Person, title: string) => void;
+  onStyle: (s: LTStyle) => void; onTitle: (p: Person, title: string) => void; hidePeople?: boolean;
 }) {
   const s = { on: true, name_color: "#FFFFFF", box: "#0C0C0E", box_opacity: 0.78, position: "auto", ...style };
   const accent = s.accent || brandAccent || "#2F8BFF"; const sub = s.sub_color || accent;
@@ -68,7 +68,7 @@ export default function LowerThirds({ style, brandAccent, people, showName, gues
           </select>
         </label>
       </div>
-      <div style={{ marginTop: 16 }}>
+      {!hidePeople && <div style={{ marginTop: 16 }}>
         <strong style={{ fontSize: 14 }}>Names and titles</strong>
         {people.map((p) => (
           <div key={p.id} className="row" style={{ gap: 10, marginTop: 8, flexWrap: "wrap" }}>
@@ -78,8 +78,8 @@ export default function LowerThirds({ style, brandAccent, people, showName, gues
               onChange={(e) => setTitles({ ...titles, [p.id]: e.target.value })} onBlur={(e) => onTitle(p, e.target.value)} />
           </div>
         ))}
-        <p className="dim" style={{ fontSize: 13, margin: "8px 0 0" }}>The same names and colors are used on the vertical clips. Changes show after “Re-edit with new settings” (only the shots with a name tag are re-rendered).</p>
-      </div>
+        <p className="dim" style={{ fontSize: 13, margin: "8px 0 0" }}>The same names and colors are used on the vertical clips. Changes show after “Update edit” (only the shots with a name tag are re-rendered).</p>
+      </div>}
     </div>
   );
 }

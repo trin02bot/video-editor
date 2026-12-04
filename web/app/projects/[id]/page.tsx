@@ -1,20 +1,27 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { APP_NAME } from "@/lib/brand";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/useAuth";
 import type { Camera, Deliverable, Job, Person, Project, Removal } from "@/lib/types";
 import Icon from "@/components/Icon";
 import LazyVideo from "@/components/LazyVideo";
+import DownloadAll from "@/components/DownloadAll";
 import Processing from "@/components/Processing";
 import { projectStatus } from "@/lib/status";
+import { friendlyError, lastEditSnapshot, settingsSnapshot } from "@/lib/guide";
+import { loadAccount, type Account } from "@/lib/account";
+import { uploadResumable } from "@/lib/upload";
+
+type FileRow = { id: string; camera_id: string; storage_path: string | null; original_name: string; bytes: number | null; uploaded: boolean; source_url: string | null };
 import { CaptionsView, CopyButton, TranscriptView, parsePostCaptions } from "@/components/TextOutputs";
 import type { Tag } from "@/components/VideoEditor";
 import LowerThirds, { type LTStyle } from "@/components/LowerThirds";
 
 const KIND_LABEL: Record<string, string> = {
   episode: "Full episode", part: "Full-quality parts", trailer: "Trailer", short: "Shorts",
-  transcript: "Transcript", srt: "YouTube captions (.srt)", post_captions: "Post captions", youtube: "YouTube title & description", inspect: "Camera check",
+  transcript: "Transcript", srt: "YouTube captions (.srt)", post_captions: "Post captions", youtube: "YouTube title & description", clips_zip: "All clips (.zip)", inspect: "Camera check",
 };
 
 export default function ProjectPage({ params }: { params: { id: string } }) {
@@ -26,12 +33,18 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmProject, setConfirmProject] = useState(false);
   const [hasWords, setHasWords] = useState(false);
-  const [kit, setKit] = useState<{ accent: string; show_name: string } | null>(null);
+  const [kit, setKit] = useState<{ accent: string; show_name: string; lower_thirds?: LTStyle | null } | null>(null);
   const [cutsDirty, setCutsDirty] = useState(false);
   const [dels, setDels] = useState<Deliverable[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState({ start: 10, end: 12 });
   const [saved, setSaved] = useState("");
+  const [tab, setTab] = useState<"results" | "setup" | null>(null);
+  const [acct, setAcct] = useState<Account | null>(null);
+  const [notice, setNotice] = useState("");
+  const [files, setFiles] = useState<FileRow[]>([]);
+  const [resumePct, setResumePct] = useState<Record<string, number>>({});
+  const cutTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadJobs = async () => {
     const d = await supabase.from("jobs").select("*").eq("project_id", params.id).order("created_at", { ascending: false }).limit(10);
@@ -53,14 +66,16 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
       supabase.from("jobs").select("*").eq("project_id", params.id).order("created_at", { ascending: false }).limit(10),
       supabase.from("deliverables").select("*").eq("project_id", params.id).order("created_at"),
     ]);
-    if (a.data?.brand_kit_id) supabase.from("brand_kits").select("accent, show_name").eq("id", a.data.brand_kit_id).maybeSingle().then(({ data }) => setKit(data));
+    if (a.data?.brand_kit_id) supabase.from("brand_kits").select("accent, show_name, lower_thirds").eq("id", a.data.brand_kit_id).maybeSingle().then(({ data }) => setKit(data));
+    const camIds = (c.data ?? []).map((x: Camera) => x.id);
+    if (camIds.length) supabase.from("files").select("id, camera_id, storage_path, original_name, bytes, uploaded, source_url").in("camera_id", camIds).then(({ data }) => setFiles((data ?? []) as FileRow[]));
     setP(a.data); setPeople(b.data ?? []); setCams(c.data ?? []); setJobs(d.data ?? []); setDels(e.data ?? []);
     const t = await supabase.from("transcripts").select("updated_at").eq("project_id", params.id).maybeSingle();   // tiny: is there a transcript?
     setHasWords(!!t.data);
   }
   useEffect(() => {
     if (!uid) return;
-    load();
+    load(); loadAccount().then(setAcct);
     const ch = supabase.channel(`project-${params.id}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "jobs", filter: `project_id=eq.${params.id}` }, loadJobs)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "deliverables", filter: `project_id=eq.${params.id}` }, loadDels)
@@ -149,8 +164,13 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const working = jobs.some((j) => j.status === "queued" || j.status === "running");
   async function queue(kind: string, params: Record<string, unknown> = {}) {
     if (working) return;                                  // one job per episode at a time
+    if ((kind === "full" || kind === "redo") && !params.only) params = { ...params, settings: settingsSnapshot(p!, cams, people) };
+    setNotice("");
     setJobs([{ id: "pending", project_id: p!.id, kind, params, status: "queued", stage: null, progress: 0, log: [], error: null, created_at: new Date().toISOString() }, ...jobs]);
-    await supabase.from("jobs").insert({ project_id: p!.id, kind, params }); load();
+    const { error } = await supabase.from("jobs").insert({ project_id: p!.id, kind, params });
+    if (error) setNotice(/PLAN_LIMIT/.test(error.message) ? "You've used all of this month's episodes. Upgrade on Account & billing to start a new one." : "That didn't start. Please try again.");
+    load();
+    if (kind !== "inspect") setTab("results");
   }
 
   const st = projectStatus(p.status, job);
@@ -171,6 +191,65 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   })() : null;
   const postCaps = pDel && texts[pDel.id] ? parsePostCaptions(texts[pDel.id]) : {};
   const clipNo = (t: string) => +(t.match(/^Short(\d+)/i)?.[1] ?? 0);
+  // ---- where the client is, and the one thing to do next
+  const admin = !!acct?.org.is_platform_admin;
+  const hasEdit = dels.some((d) => d.kind === "episode") || jobs.some((j) => j.kind === "full" && j.status !== "failed" && !(j.error ?? "").startsWith("Skipped:"));
+  const snap = lastEditSnapshot(jobs);
+  const unapplied = hasEdit && !!snap && snap !== settingsSnapshot(p, cams, people);
+  const latestJob = jobs.find((j) => !(j.error ?? "").startsWith("Skipped:"));
+  const failed = !working && latestJob?.status === "failed" ? latestJob : null;
+  const inspected = inspect.length > 0;
+  const unfinished = files.filter((f) => !f.uploaded && f.storage_path);
+  const lim = acct?.plan?.episodes_per_month ?? null;
+  const outOfEpisodes = !hasEdit && lim != null && (acct?.used ?? 0) >= lim;
+  const blockReason = gone ? "The raw footage was deleted after delivery, so this episode can't be re-edited."
+    : working ? "An edit is running. You can start another when it finishes."
+      : !video.length ? "Add at least one camera to this episode."
+        : !inspected ? "Wait for the camera check to finish. It finds the faces in each camera."
+          : !mapped ? "Match the faces in each camera first (Setup, step 01)."
+            : outOfEpisodes ? "You've used this month's episodes. Upgrade on Account & billing." : "";
+  const retry = failed ? () => queue(failed.kind, { ...(failed.params ?? {}) }) : undefined;
+  const goSetup = (id: string) => { setTab("setup"); setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); };
+  const curTab = tab ?? (outputs.length || (working && job?.kind !== "inspect") ? "results" : "setup");
+  type Banner = { tone: "info" | "next" | "ok" | "bad"; text: string; sub?: string; label?: string; on?: () => void; href?: string };
+  const banner: Banner | null = gone ? null
+    : working && job?.kind === "inspect" ? { tone: "info", text: "Checking your cameras", sub: "Finding the faces in each camera. This takes about a minute." }
+      : working ? { tone: "info", text: job?.kind === "preview" ? "Making your preview" : "Your episode is being edited", sub: "You can close this page. The edit keeps going and the files appear here as they finish." }
+        : failed ? { tone: "bad", text: friendlyError(failed) ?? "Something went wrong.", label: "Try again", on: retry }
+          : unfinished.length ? { tone: "next", text: `Next: finish uploading ${unfinished.length} file${unfinished.length > 1 ? "s" : ""}`, sub: "The upload stopped before it finished. Pick the same files again and it continues where it left off.", label: "Resume upload", on: () => goSetup("uploads") }
+          : !video.length ? { tone: "next", text: "Next: add your camera footage", sub: "This episode has no cameras yet." }
+            : !inspected ? { tone: "info", text: "Waiting for the camera check", sub: "It starts automatically after upload.", label: "Run camera check", on: () => queue("inspect") }
+              : !mapped ? { tone: "next", text: "Next: match the faces in each camera", sub: "Tell us who is who, so the edit can cut to whoever is talking.", label: "Match faces", on: () => goSetup("faces") }
+                : !hasEdit ? (outOfEpisodes
+                  ? { tone: "bad", text: "You've used this month's episodes", sub: "Upgrade your plan to edit this one now, or wait for next month.", label: "See plans", href: "/account" }
+                  : { tone: "next", text: "Ready: start the edit", sub: "About an hour for a 45-minute episode. You can close the page meanwhile.", label: "Start edit", on: () => queue("full") })
+                  : unapplied ? { tone: "next", text: "You have changes that aren't in the video yet", sub: "Only the parts that changed are re-rendered.", label: "Update edit", on: () => queue("full") }
+                    : { tone: "ok", text: "Your episode is ready", sub: "Watch and download below, or make changes on the Edit video page.", label: "Edit video", href: `/projects/${p.id}/edit` };
+  async function resume(f: FileRow, file: File) {
+    if (f.bytes && file.size !== f.bytes && !window.confirm(`“${file.name}” isn't the same size as the original “${f.original_name}”. Use it anyway?`)) return;
+    const onLeave = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", onLeave);
+    try {
+      await uploadResumable("footage", f.storage_path!, file, (pct) => setResumePct((r) => ({ ...r, [f.id]: pct })));
+      await supabase.from("files").update({ uploaded: true, bytes: file.size }).eq("id", f.id);
+      const left = unfinished.filter((x) => x.id !== f.id);
+      setFiles(files.map((x) => (x.id === f.id ? { ...x, uploaded: true } : x)));
+      if (!left.length) {                                   // everything is up: continue as a normal new project
+        await supabase.from("projects").update({ status: "ready" }).eq("id", p!.id);
+        if (!inspected) await queue("inspect");
+      }
+    } catch (e) {
+      setNotice(`That upload stopped (${e instanceof Error ? e.message : e}). Choose the file again to pick up where it left off.`);
+    } finally { window.removeEventListener("beforeunload", onLeave); }
+  }
+  const savePhraseCuts = (removals: Removal[]) => {
+    setP({ ...p, removals });
+    if (cutTimer.current) clearTimeout(cutTimer.current);
+    cutTimer.current = setTimeout(() => saveProject({ removals: removals.filter((r) => r.start != null || (r.phrase_start && r.phrase_end)) }), 700);
+  };
+  const previewErr = !(preview.start >= 0) ? "Start must be 0 or more."
+    : !(preview.end > preview.start) ? "End must be after the start."
+      : preview.end - preview.start > 15 ? "Keep previews to 15 minutes or less." : "";
   const size = (b: number | null) => (b ? (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`) : "");
   return (
     <>
@@ -183,8 +262,35 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         <span className={`badge ${st.cls}`} style={{ marginTop: 8 }}>{st.label}</span>
       </div>
 
-      {job && <Processing job={job} />}
+      {banner && (
+        <div className="card row" style={{ justifyContent: "space-between", gap: 14, flexWrap: "wrap", padding: "16px 20px",
+          borderColor: banner.tone === "bad" ? "var(--bad)" : banner.tone === "ok" ? "rgba(74,222,128,.45)" : banner.tone === "next" ? "var(--accent, #2F8BFF)" : undefined }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontWeight: 700, fontSize: 17, color: banner.tone === "bad" ? "var(--bad)" : undefined }}>{banner.text}</div>
+            {banner.sub && <div className="muted" style={{ fontSize: 14, marginTop: 2 }}>{banner.sub}</div>}
+          </div>
+          {banner.label && (banner.href
+            ? <Link className="btn" href={banner.href}>{banner.label}</Link>
+            : <button onClick={banner.on}>{banner.label}</button>)}
+        </div>
+      )}
+      {notice && <p className="bad" role="alert">{notice}</p>}
 
+      {working && job && <Processing job={job} admin={admin} />}
+      {admin && failed && <Processing job={failed} admin onRetry={retry} />}
+
+      <div role="tablist" aria-label="Project sections" className="row" style={{ gap: 6, margin: "18px 0 4px" }}>
+        {(["results", "setup"] as const).map((t) => (
+          <button key={t} role="tab" aria-selected={curTab === t} className={curTab === t ? "" : "ghost"} onClick={() => setTab(t)}>
+            {t === "results" ? <>Results{outputs.length ? ` · ${outputs.reduce((n, g) => n + g.items.length, 0)} files` : ""}</> : <>Setup{!mapped && inspected ? " · needs you" : unapplied ? " · changed" : ""}</>}
+          </button>
+        ))}
+      </div>
+
+      {curTab === "results" && (<>
+      {!outputs.length && (
+        <div className="card"><p className="muted" style={{ margin: 0 }}>{working ? "Your files will appear here as soon as each one is finished." : "Nothing here yet. Your finished episode, trailer, clips and captions will appear here after the edit."}</p></div>
+      )}
       <div className="card row" style={{ justifyContent: "space-between", padding: "12px 18px" }}>
         <span className="row muted" style={{ gap: 10, fontSize: 14 }}>
           <Icon name="database" size={16} />
@@ -225,8 +331,14 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         {outputs.filter((g) => g.kind === "short").map((g) => (
           <div className="card" key={g.kind}>
             <div className="row" style={{ justifyContent: "space-between" }}>
-              <strong>Vertical clips</strong>
-              <span className="badge ready">9:16 · {g.items.length} {g.items.length === 1 ? "clip" : "clips"}{working ? " · more on the way" : ""}</span>
+              <span className="row" style={{ gap: 10 }}><strong>Vertical clips</strong>
+                <span className="badge ready">9:16 · {g.items.length} {g.items.length === 1 ? "clip" : "clips"}{working ? " · more on the way" : ""}</span></span>
+              {!working && (() => {
+                const z = latest("clips_zip");
+                const zipOk = z && g.items[0] && z.job_id === g.items[0].job_id;     // the zip from the same edit as these clips
+                return <DownloadAll zipUrl={zipOk ? urls[`dl:${z!.id}`] : undefined} name={p.name.replace(/\W+/g, "_")}
+                  files={g.items.filter((d) => urls[d.id]).map((d) => ({ url: urls[d.id], name: d.storage_path.split("/").pop() || `${d.title}.mp4` }))} />;
+              })()}
             </div>
             <div style={{ display: "grid", gap: 18, gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", marginTop: 14 }}>
               {g.items.map((d, i) => (
@@ -289,9 +401,31 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
           </div>
         )}
       </>)}
+      </>)}
 
-
-      <h2><span className="step">01</span>Who is <em>where.</em></h2>
+      {curTab === "setup" && (<>
+      {unfinished.length > 0 && (<>
+        <h2 id="uploads">Finish <em>uploading.</em></h2>
+        <div className="card">
+          <p className="muted" style={{ marginTop: 0 }}>These files didn't finish. Choose the same file from your computer and the upload continues where it stopped. Keep this page open until it's done.</p>
+          {unfinished.map((f) => {
+            const cam = cams.find((c) => c.id === f.camera_id);
+            return (
+              <div key={f.id} style={{ padding: "10px 0", borderTop: "1px solid var(--line)" }}>
+                <div className="row" style={{ justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                  <span>{cam?.kind === "audio" ? "Audio" : "Camera"} {cam?.label}: <strong>{f.original_name}</strong> <span className="dim">{f.bytes ? `${(f.bytes / 1e9).toFixed(2)} GB` : ""}</span></span>
+                  <label className="btn ghost" style={{ margin: 0 }}>
+                    <Icon name="upload" size={16} />{resumePct[f.id] != null ? `${resumePct[f.id].toFixed(0)}%` : "Choose file"}
+                    <input type="file" hidden accept={cam?.kind === "audio" ? "audio/*" : "video/*,.mov,.mp4,.mxf"} onChange={(e) => { const x = e.target.files?.[0]; if (x) resume(f, x); }} />
+                  </label>
+                </div>
+                {resumePct[f.id] != null && <div className="bar" style={{ marginTop: 8 }}><div style={{ width: `${resumePct[f.id]}%` }} /></div>}
+              </div>
+            );
+          })}
+        </div>
+      </>)}
+      <h2 id="faces"><span className="step">01</span>Who is <em>where.</em></h2>
       <p className="muted" style={{ marginTop: -4 }}>For each camera, match the numbered faces (left to right) to people, and tick who is facing that camera.</p>
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))" }}>
         {video.map((c) => {
@@ -360,7 +494,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
             </label>
           ))}
         </div>
-        <p className="dim" style={{ marginBottom: 0, fontSize: 13 }}>Leave all unticked to let ShowRunner AI use every angle.</p>
+        <p className="dim" style={{ marginBottom: 0, fontSize: 13 }}>Leave all unticked to let {APP_NAME} use every angle.</p>
       </div>
 
       <h2><span className="step">03</span>Edit by <em>transcript.</em></h2>
@@ -380,20 +514,19 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
           {p.removals.filter((r) => r.start == null).map((r: Removal, i: number) => (
             <div className="row" key={i} style={{ marginBottom: 10 }}>
               <Icon name="scissors" />
-              <input aria-label="Cut starts with" style={{ flex: "1 1 200px", width: "auto" }} value={r.phrase_start ?? ""} placeholder="Starts with…" onChange={(e) => setP({ ...p, removals: p.removals.map((x) => x === r ? { ...x, phrase_start: e.target.value } : x) })} />
-              <input aria-label="Cut ends with" style={{ flex: "1 1 200px", width: "auto" }} value={r.phrase_end ?? ""} placeholder="…ends with" onChange={(e) => setP({ ...p, removals: p.removals.map((x) => x === r ? { ...x, phrase_end: e.target.value } : x) })} />
+              <input aria-label="Cut starts with" style={{ flex: "1 1 200px", width: "auto" }} value={r.phrase_start ?? ""} placeholder="Starts with…" onChange={(e) => savePhraseCuts(p.removals.map((x) => x === r ? { ...x, phrase_start: e.target.value } : x))} />
+              <input aria-label="Cut ends with" style={{ flex: "1 1 200px", width: "auto" }} value={r.phrase_end ?? ""} placeholder="…ends with" onChange={(e) => savePhraseCuts(p.removals.map((x) => x === r ? { ...x, phrase_end: e.target.value } : x))} />
               <button className="ghost" onClick={() => saveProject({ removals: p.removals.filter((x) => x !== r) })}>Remove</button>
             </div>
           ))}
           <div className="row">
             <button className="ghost" onClick={() => setP({ ...p, removals: [...p.removals, { phrase_start: "", phrase_end: "" }] })}><Icon name="plus" size={16} />Add a cut</button>
-            <button className="ghost" onClick={() => saveProject({ removals: p.removals.filter((r) => r.start != null || (r.phrase_start && r.phrase_end)) })}>Save cuts</button>
-            <span className="ok">{saved}</span>
+            <span className="dim" style={{ fontSize: 13 }}>Saved automatically{saved ? " ✓" : ""}</span>
           </div>
         </>)}
       </div>
 
-      <h2><span className="step">04</span>The AI <em>edit.</em></h2>
+      <h2 id="settings"><span className="step">04</span>Edit <em>settings.</em></h2>
       <div className="card">
         <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))" }}>
           <div>
@@ -434,15 +567,9 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
             </select>
           </div>
         </div>
-        <p className="dim" style={{ fontSize: 13 }}>Changed these after an edit? Use “Re-edit with new settings”.</p>
         <div style={{ padding: "16px 0", borderTop: "1px solid var(--line)" }}>
-          <div className="row" style={{ justifyContent: "space-between", marginBottom: 10, gap: 10, flexWrap: "wrap" }}>
-            <strong>Name lower thirds</strong>
-            {dels.some((d) => d.kind === "episode") && (
-              <button className="ghost" disabled={!mapped || gone || working} onClick={() => queue("full", { reason: "titles" })}>Apply name changes</button>
-            )}
-          </div>
-          <LowerThirds style={(p.outputs?.lower_thirds as LTStyle) ?? {}} brandAccent={kitAccent} people={people}
+          <strong style={{ display: "block", marginBottom: 10 }}>Name lower thirds</strong>
+          <LowerThirds style={{ ...(kit?.lower_thirds ?? {}), ...((p.outputs?.lower_thirds as LTStyle) ?? {}) }} brandAccent={kitAccent} people={people}
             showName={kitShow} guestSub={p.guest_subline}
             onStyle={(lt) => saveProject({ outputs: { ...p.outputs, lower_thirds: lt } })}
             onTitle={async (person, title) => {
@@ -451,19 +578,42 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
               setSaved("Saved"); setTimeout(() => setSaved(""), 1500);
             }} />
         </div>
-        <div className="row" style={{ padding: "14px 0", borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)" }}>
-          <span className="muted">Preview from minute</span>
-          <input aria-label="Preview start minute" type="number" className="mono" style={{ width: 90 }} value={preview.start} onChange={(e) => setPreview({ ...preview, start: +e.target.value })} />
-          <span className="muted">to</span>
-          <input aria-label="Preview end minute" type="number" className="mono" style={{ width: 90 }} value={preview.end} onChange={(e) => setPreview({ ...preview, end: +e.target.value })} />
-          <button className="ghost" disabled={!mapped || gone || working} onClick={() => queue("preview", { start: preview.start * 60, end: preview.end * 60, only: ["episode", "trailer"] })}>Make preview</button>
-        </div>
-        <div className="row" style={{ marginTop: 16 }}>
-          <button disabled={!mapped || gone || working} onClick={() => queue("full")}><Icon name="spark" size={16} />{working ? "Working…" : "Edit full episode"}</button>
-          <button className="ghost" disabled={!mapped || gone || working} onClick={() => queue("redo", { stage: "edit" })}>Re-edit with new settings</button>
-          <button className="quiet" disabled={gone || working} onClick={() => queue("inspect")}>Re-check faces</button>
+        {/* one main action; the rest under More options */}
+        <div style={{ paddingTop: 16, borderTop: "1px solid var(--line)" }}>
+          <div className="row" style={{ gap: 12, flexWrap: "wrap" }}>
+            <button disabled={!!blockReason} onClick={() => queue("full")}>
+              <Icon name="spark" size={16} />{working ? "Working…" : hasEdit ? "Update edit" : "Start edit"}
+            </button>
+            {unapplied && !working && <span className="badge processing">Changes not applied yet</span>}
+          </div>
+          {blockReason && <p className="dim" style={{ fontSize: 13, margin: "8px 0 0" }}>{blockReason}</p>}
+          {!blockReason && hasEdit && <p className="dim" style={{ fontSize: 13, margin: "8px 0 0" }}>Re-renders only what changed. Updating an episode doesn’t use another episode from your plan.</p>}
+          <details style={{ marginTop: 16 }}>
+            <summary className="muted" style={{ cursor: "pointer" }}>More options</summary>
+            <div style={{ padding: "12px 0 4px", display: "grid", gap: 16 }}>
+              <div>
+                <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                  <span className="muted">Preview minutes</span>
+                  <input aria-label="Preview start minute" type="number" min={0} step={0.5} className="mono" style={{ width: 90 }} value={preview.start} onChange={(e) => setPreview({ ...preview, start: +e.target.value })} />
+                  <span className="muted">to</span>
+                  <input aria-label="Preview end minute" type="number" min={0} step={0.5} className="mono" style={{ width: 90 }} value={preview.end} onChange={(e) => setPreview({ ...preview, end: +e.target.value })} />
+                  <button className="ghost" disabled={!!blockReason || !!previewErr} onClick={() => queue("preview", { start: preview.start * 60, end: preview.end * 60, only: ["episode", "trailer"] })}>Make preview</button>
+                </div>
+                <p className={previewErr ? "bad" : "dim"} style={{ fontSize: 13, margin: "6px 0 0" }}>{previewErr || "A quick test render of a few minutes, to check the look and sound before the full edit."}</p>
+              </div>
+              <div>
+                <button className="ghost" disabled={gone || working} onClick={() => queue("inspect")}>Re-check faces</button>
+                <p className="dim" style={{ fontSize: 13, margin: "6px 0 0" }}>{gone || working ? blockReason : "Run the camera check again, for example after replacing a camera file."}</p>
+              </div>
+              <div>
+                <button className="ghost" disabled={!!blockReason || !hasEdit} onClick={() => queue("redo", { stage: "edit" })}>Rebuild the edit from scratch</button>
+                <p className="dim" style={{ fontSize: 13, margin: "6px 0 0" }}>{!hasEdit ? "Available after the first edit." : "Re-plans every camera switch and re-renders everything. Slower; use Update edit for normal changes."}</p>
+              </div>
+            </div>
+          </details>
         </div>
       </div>
+
       <div className="card row" style={{ justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginTop: 32 }}>
         <span className="muted" style={{ fontSize: 14 }}>Delete this project: its footage, every finished file and its settings. This can’t be undone.</span>
         <button className="ghost" disabled={working} onClick={deleteProject}
@@ -471,6 +621,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
           <Icon name="trash" size={16} />{confirmProject ? "Click again to delete the whole project" : "Delete project"}
         </button>
       </div>
+      </>)}
     </>
   );
 }

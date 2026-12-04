@@ -1,5 +1,6 @@
 import type { Job } from "@/lib/types";
 import Icon from "./Icon";
+import { friendlyError } from "@/lib/guide";
 
 const STEPS: { label: string; stages: string[] }[] = [
   { label: "Download linked footage", stages: ["download"] },
@@ -14,8 +15,8 @@ const STEPS: { label: string; stages: string[] }[] = [
   { label: "Cut shorts & write captions", stages: ["shorts", "post_captions"] },
 ];
 
-/** "ShowRunner AI is working on your show": gradient progress ring + live step checklist. */
-export default function Processing({ job }: { job: Job }) {
+/** "Working on your show": gradient progress ring + live step checklist. */
+export default function Processing({ job, admin, onRetry }: { job: Job; admin?: boolean; onRetry?: () => void }) {
   const pct = Math.round((job.progress ?? 0) * 100);
   const running = job.status === "running" || job.status === "queued";
   const cur = STEPS.findIndex((s) => s.stages.includes(job.stage ?? ""));
@@ -59,8 +60,14 @@ export default function Processing({ job }: { job: Job }) {
             })}
           </ol>
         )}
-        {job.error && <pre className="log bad" style={{ marginTop: 12 }}>{job.error.split("\n")[0]}</pre>}
-        {job.log?.length > 0 && (
+        {job.status === "failed" && friendlyError(job) && (
+          <div style={{ marginTop: 12 }}>
+            <p className="bad" style={{ margin: "0 0 10px" }}>{friendlyError(job)}</p>
+            {onRetry && <button onClick={onRetry}><Icon name="spark" size={16} />Try again</button>}
+          </div>
+        )}
+        {admin && job.error && <pre className="log bad" style={{ marginTop: 12 }}>{job.error.split("\n")[0]}</pre>}
+        {admin && job.log?.length > 0 && (
           <details style={{ marginTop: 12 }} open={job.stage === "download" && running}>
             <summary className="dim" style={{ cursor: "pointer", fontSize: 13 }}>Technical log</summary>
             <pre className="log">{job.log.slice(-14).join("\n")}</pre>

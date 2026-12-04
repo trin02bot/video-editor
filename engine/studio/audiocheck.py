@@ -19,6 +19,18 @@ def _fmt(path: str) -> str:
     return f"{s.get('codec_name')} {s.get('sample_rate')}Hz {s.get('channels')}ch {s.get('sample_fmt')} {s.get('bits_per_raw_sample') or s.get('bits_per_sample')}bit"
 
 
+def count_clicks(x: np.ndarray, sr: int) -> int:
+    """Impulsive clicks/pops: a sample spike in the >4 kHz band far above that band's level in the
+    surrounding 20 ms. Loud "s"/"t" sounds raise their own surroundings, so they are not counted."""
+    import scipy.signal as ss
+    from scipy.ndimage import maximum_filter1d, uniform_filter1d
+    e = ss.sosfilt(ss.butter(4, 4000, "hp", fs=sr, output="sos"), x).astype(np.float32)
+    a = np.abs(e); local = np.sqrt(np.maximum(uniform_filter1d(e * e, int(0.02 * sr)), 0)) + 1e-5
+    hit = (a > 10 * local) & (a > 0.02)
+    peaks = hit & (a == maximum_filter1d(a, int(0.005 * sr)))     # one count per click
+    return int(peaks.sum())
+
+
 def stats(x: np.ndarray, sr: int) -> str:
     if x.ndim > 1:
         x = x.mean(1)
@@ -26,8 +38,7 @@ def stats(x: np.ndarray, sr: int) -> str:
     H = sr // 20; n = len(x) // H
     fr = 20 * np.log10(np.sqrt((x[:n * H].reshape(n, H) ** 2).mean(1)) + 1e-9)
     clip = float((np.abs(x) >= 0.999).mean() * 100)
-    d = np.abs(np.diff(x))
-    clicks = int(((d > 0.3) & (d > 20 * (np.median(d) + 1e-6))).sum())
+    clicks = count_clicks(x, sr)
     hf = np.fft.rfft(x[: min(len(x), sr * 60)])          # first minute: share of energy above 8 kHz (hiss)
     f = np.fft.rfftfreq(min(len(x), sr * 60), 1 / sr)
     hiss = 10 * np.log10((np.abs(hf[f > 8000]) ** 2).sum() / ((np.abs(hf) ** 2).sum() + 1e-12) + 1e-12)

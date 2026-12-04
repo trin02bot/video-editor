@@ -31,7 +31,7 @@ export default function EditPage({ params }: { params: { id: string } }) {
       supabase.from("projects").select("*").eq("id", params.id).single(),
       supabase.from("people").select("*").eq("project_id", params.id),
       supabase.from("cameras").select("*").eq("project_id", params.id),
-      supabase.from("jobs").select("*").eq("project_id", params.id).order("created_at", { ascending: false }),
+      supabase.from("jobs").select("*").eq("project_id", params.id).order("created_at", { ascending: false }).limit(5),
       supabase.from("deliverables").select("*").eq("project_id", params.id).eq("kind", "episode").order("created_at", { ascending: false }).limit(1),
       supabase.from("transcripts").select("words, keep, keep_fps, keep_job, tags").eq("project_id", params.id).maybeSingle(),
     ]);
@@ -51,7 +51,11 @@ export default function EditPage({ params }: { params: { id: string } }) {
     if (!uid) return;
     load();
     const ch = supabase.channel(`edit-${params.id}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "jobs", filter: `project_id=eq.${params.id}` }, load)
+      .on("postgres_changes", { event: "*", schema: "public", table: "jobs", filter: `project_id=eq.${params.id}` }, async () => {
+        // progress ticks only refresh the job list; the transcript and video reload when a new episode arrives
+        const d = await supabase.from("jobs").select("*").eq("project_id", params.id).order("created_at", { ascending: false }).limit(5);
+        setJobs(d.data ?? []);
+      })
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "deliverables", filter: `project_id=eq.${params.id}` }, load)
       .subscribe();
     return () => { supabase.removeChannel(ch); };

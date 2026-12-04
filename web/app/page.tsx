@@ -22,7 +22,7 @@ export default function Dashboard() {
     (async () => {
       const [{ data: ps }, { data: js }, { data: cams }, { data: files }, { data: dels }] = await Promise.all([
         supabase.from("projects").select("*").order("created_at", { ascending: false }),
-        supabase.from("jobs").select("*").order("created_at", { ascending: false }).limit(300),
+        supabase.from("jobs").select("id, project_id, kind, status, stage, progress, error, created_at").order("created_at", { ascending: false }).limit(300),   // no logs: they are large
         supabase.from("cameras").select("id, project_id"),
         supabase.from("files").select("camera_id, bytes"),
         supabase.from("deliverables").select("project_id, kind, title, storage_path, bytes, created_at").order("created_at", { ascending: false }),

@@ -147,6 +147,8 @@ class Project:
 
 
 def _resolve(base: Path, p: str) -> str:
+    if "://" in p:                                   # remote source (camera check reads one frame over HTTP)
+        return p
     q = Path(os.path.expanduser(p))
     return str(q if q.is_absolute() else (base / q).resolve())
 

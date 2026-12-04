@@ -48,6 +48,33 @@ def parse(url: str) -> tuple[str, str]:
     raise LinkError(f"only Google Drive and Dropbox links are supported: {url}")
 
 
+def remote_file_url(url: str) -> str | None:
+    """A direct URL ffmpeg can read (with range requests) for a single shared VIDEO file, else None (folders)."""
+    try:
+        kind, ref = parse(url)
+    except LinkError:
+        return None
+    if kind == "gdrive_file":
+        return f"https://drive.usercontent.google.com/download?id={ref}&export=download&confirm=t"
+    if kind == "dropbox" and Path(urlparse(ref).path).suffix.lower() in VIDEO_EXT:
+        return ref
+    return None
+
+
+def _progress_copy(r, path: Path, log, name: str) -> None:
+    """Stream an HTTP response to a file, logging progress about every 10%."""
+    total = int(r.headers.get("content-length") or 0); done = 0; step = 0.1
+    with open(path, "wb") as f:
+        for chunk in r.iter_bytes(1 << 22):
+            f.write(chunk); done += len(chunk)
+            if total and done / total >= step:
+                log(f"  {name}: {done / 1e9:.1f} of {total / 1e9:.1f} GB ({done * 100 // total}%)"); step += 0.1
+                if hasattr(log, "progress"):
+                    log.progress(done / total)
+            elif not total and done // (1 << 30) > (done - len(chunk)) // (1 << 30):
+                log(f"  {name}: {done / 1e9:.1f} GB downloaded")
+
+
 def _media(root: Path, exts: set[str]) -> list[Path]:
     return sorted((p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in exts and not p.name.startswith(".")),
                   key=lambda p: natural_key(str(p.relative_to(root))))
@@ -91,9 +118,7 @@ def _dropbox(url: str, dest: Path, log, exts) -> None:
             raise LinkError("Dropbox returned a web page instead of a file - the link may be private or expired.")
         m = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)', r.headers.get("content-disposition", ""))
         name = Path(m.group(1)).name if m else "download"
-        with open(tmp, "wb") as f:
-            for chunk in r.iter_bytes(1 << 22):
-                f.write(chunk)
+        _progress_copy(r, tmp, log, name)
     if name.lower().endswith(".zip") or "zip" in ctype:          # shared folder: Dropbox sends a zip
         log("  unpacking Dropbox folder")
         with zipfile.ZipFile(tmp) as z:

@@ -2,6 +2,7 @@ import type { Job } from "@/lib/types";
 import Icon from "./Icon";
 
 const STEPS: { label: string; stages: string[] }[] = [
+  { label: "Download linked footage", stages: ["download"] },
   { label: "Sync cameras & sound", stages: ["sync"] },
   { label: "Transcribe every word", stages: ["transcribe"] },
   { label: "Track faces & speakers", stages: ["faces", "speakers"] },
@@ -19,7 +20,8 @@ export default function Processing({ job }: { job: Job }) {
   const running = job.status === "running" || job.status === "queued";
   const cur = STEPS.findIndex((s) => s.stages.includes(job.stage ?? ""));
   const R = 52, C = 2 * Math.PI * R;
-  const title = job.kind === "inspect" ? <>Detecting faces, <em>camera by camera.</em></>
+  const title = job.stage === "download" && running ? <>Pulling your footage <em>from the cloud.</em></>
+    : job.kind === "inspect" ? <>Detecting faces, <em>camera by camera.</em></>
     : job.status === "queued" ? <>Starting up <em>the edit bay.</em></>
     : job.status === "done" ? <>Your show, <em>ready.</em></> : job.status === "failed" ? <>Something <em>went wrong.</em></> : <>Your show, <em>in the edit.</em></>;
   return (
@@ -40,7 +42,7 @@ export default function Processing({ job }: { job: Job }) {
           {running && <span className="wave" aria-hidden="true" style={{ height: 18 }}>{Array.from({ length: 10 }).map((_, i) => <i key={i} />)}</span>}
         </div>
         <h3 style={{ fontSize: 26, margin: "6px 0 14px" }}>{title}</h3>
-        {job.kind !== "inspect" && (
+        {job.kind !== "inspect" && job.stage !== "download" && (
           <ol style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: "6px 18px" }}>
             {STEPS.map((s, i) => {
               const done = job.status === "done" || (cur >= 0 && i < cur);
@@ -59,7 +61,7 @@ export default function Processing({ job }: { job: Job }) {
         )}
         {job.error && <pre className="log bad" style={{ marginTop: 12 }}>{job.error.split("\n")[0]}</pre>}
         {job.log?.length > 0 && (
-          <details style={{ marginTop: 12 }}>
+          <details style={{ marginTop: 12 }} open={job.stage === "download" && running}>
             <summary className="dim" style={{ cursor: "pointer", fontSize: 13 }}>Technical log</summary>
             <pre className="log">{job.log.slice(-14).join("\n")}</pre>
           </details>

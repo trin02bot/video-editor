@@ -58,6 +58,65 @@ def color_match(proj: Project, sync: dict, log=print) -> dict[str, list[float]]:
     return gains
 
 
+LOOKS = {   # one show look on top of each camera's correction (gentle: faces stay natural)
+    "none": "", "natural": "",
+    "cinematic": "curves=master='0/0.015 0.25/0.225 0.5/0.5 0.75/0.775 1/0.985',"
+                 "colorbalance=rs=-0.03:bs=0.035:rh=0.025:bh=-0.02,eq=saturation=1.05,",
+    "punchy": "curves=master='0/0 0.25/0.2 0.5/0.5 0.75/0.8 1/1',eq=saturation=1.12,",
+}
+
+
+def grade(proj: Project, sync: dict, gains: dict, log=print) -> dict[str, str]:
+    """Per-camera exposure/contrast correction (after white-balance gains), from sampled frames:
+    lift crushed blacks a touch, stretch dull highlights, and pull midtones toward a natural exposure,
+    each within safe limits. Cached in grade.json; the episode look (LOOKS) is applied on top."""
+    out_f = proj.work_dir / "grade.json"
+    if out_f.exists():
+        return json.loads(out_f.read_text())
+    import cv2
+    tmp = proj.work_dir / "color"; tmp.mkdir(exist_ok=True)
+    res = {}
+    for c in proj.cameras:
+        ys = []
+        for k, f in enumerate(c.files[:3]):
+            d = media.probe(f)["duration"]
+            for j, frac in enumerate((0.15, 0.4, 0.65, 0.9)):
+                png = tmp / f"g_{c.id}_{k}_{j}.png"
+                rng = "scale=in_range=full:out_range=tv," if media.probe(f)["full_range"] else ""
+                run(["ffmpeg", "-v", "error", "-y", "-ss", f"{d*frac:.1f}", "-i", f, "-frames:v", "1",
+                     "-vf", f"{rng}scale=640:-2,format=rgb24", str(png)])
+                im = cv2.imread(str(png))
+                if im is None:
+                    continue
+                im = im[:, :, ::-1].astype(np.float32) / 255 * np.array(gains.get(c.id, [1, 1, 1]), np.float32)
+                ys.append(np.clip(im @ np.array([0.2126, 0.7152, 0.0722], np.float32), 0, 1).ravel())
+        if not ys:
+            res[c.id] = ""; continue
+        y = np.concatenate(ys)
+        lo, med, hi = (float(np.percentile(y, q)) for q in (0.5, 50, 99.5))
+        black = min(lo - 0.01, 0.07) if lo > 0.05 else 0.0           # milky/lifted blacks -> set black point
+        white = max(hi + 0.01, 0.82) if hi < 0.9 else 1.0             # dull highlights -> stretch
+        m2 = (med - black) / max(white - black, 1e-3)
+        gamma = float(np.clip(np.log(max(m2, 1e-3)) / np.log(0.42), 0.85, 1.2)) if 0.05 < m2 < 0.95 else 1.0
+        parts = []
+        if black > 0 or white < 1:
+            parts.append(f"colorlevels=rimin={black:.3f}:gimin={black:.3f}:bimin={black:.3f}:rimax={white:.3f}:gimax={white:.3f}:bimax={white:.3f}")
+        if abs(gamma - 1) > 0.03:
+            parts.append(f"eq=gamma={gamma:.3f}")
+        res[c.id] = "".join(p + "," for p in parts)
+        log(f"grade: camera {c.id} black {lo:.2f} mid {med:.2f} white {hi:.2f} -> "
+            + (", ".join(parts) or "no correction needed"))
+    out_f.write_text(json.dumps(res))
+    return res
+
+
+def cam_grade(proj: Project, cam: str, look: bool = True) -> str:
+    """Filter chain (ending in ',') for a camera: its correction, then the episode look."""
+    f = proj.work_dir / "grade.json"
+    corr = json.loads(f.read_text()).get(cam, "") if f.exists() and proj.outputs.look != "none" else ""
+    return corr + (LOOKS.get(proj.outputs.look, "") if look else "")
+
+
 def source_args(proj: Project, sync: dict, cam_id: str, k0: int, k1: int) -> tuple[list[str], str]:
     """ffmpeg input args + pre-filter that yield frames for master frames [k0,k1) of a camera."""
     t0, t1 = k0 / FPS, k1 / FPS
@@ -90,6 +149,8 @@ def render_segments(proj: Project, sync: dict, gains: dict, edl: list[dict], seg
         x, y, w, h = s["crop"]
         g = gains.get(cam, [1, 1, 1])
         col = "" if g == [1.0, 1.0, 1.0] else f"format=gbrp,colorchannelmixer=rr={g[0]:.3f}:gg={g[1]:.3f}:bb={g[2]:.3f},"
+        if col or cam_grade(proj, cam):
+            col = (col or "format=gbrp,") + cam_grade(proj, cam)
         vf = f"{pre}crop={w}:{h}:{x}:{y},{col}scale={out_w}:{out_h}:flags=lanczos,setsar=1,{extra_vf}format=yuv420p"
         run(["ffmpeg", "-v", "error", "-y", "-threads", "2"] + inp + ["-frames:v", str(n), "-vf", vf]
             + (ENC_4K if out_h >= 2160 else ENC) + [str(f)])

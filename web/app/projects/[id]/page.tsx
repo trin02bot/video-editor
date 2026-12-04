@@ -56,7 +56,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const angleOptions = useMemo(() => {
     const out: { id: string; label: string }[] = [];
     const nm = (s: string) => people.find((x) => x.slug === s)?.name ?? s;
-    for (const c of cams) {
+    for (const c of cams.filter((x) => (x.kind ?? "video") === "video")) {
       out.push({ id: `${c.label}:wide`, label: `Camera ${c.label} – wide (everyone in frame)` });
       for (const s of c.frontal) out.push({ id: `${c.label}:single:${s}`, label: `Camera ${c.label} – close-up of ${nm(s)}` });
       const fr = c.person_order.filter((s) => c.frontal.includes(s));
@@ -68,7 +68,9 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   if (!p) return <p className="muted">Loading…</p>;
   const job = jobs[0];
   const inspect = dels.filter((d) => d.kind === "inspect");
-  const mapped = cams.length > 0 && cams.every((c) => c.person_order.length > 0);
+  const video = cams.filter((c) => (c.kind ?? "video") === "video");
+  const audioTracks = cams.filter((c) => c.kind === "audio");
+  const mapped = video.length > 0 && video.every((c) => c.person_order.length > 0);
 
   async function saveCam(c: Camera, patch: Partial<Camera>) {
     const next = { ...c, ...patch };
@@ -170,7 +172,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
       <h2><span className="step">01</span>Who is <em>where.</em></h2>
       <p className="muted" style={{ marginTop: -4 }}>For each camera, match the numbered faces (left to right) to people, and tick who is facing that camera.</p>
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))" }}>
-        {cams.map((c) => {
+        {video.map((c) => {
           const img = inspect.filter((d) => d.title === `inspect_${c.label}`).slice(-1)[0];
           const slots = Math.max(c.person_order.length, people.length);
           return (
@@ -209,6 +211,19 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
           );
         })}
       </div>
+
+      {audioTracks.length > 0 && (
+        <div className="card">
+          <strong className="row" style={{ gap: 8 }}><Icon name="mic" />Audio recordings</strong>
+          <p className="dim" style={{ fontSize: 13, margin: "4px 0 8px" }}>Synced to the cameras automatically by sound. Each is used for the person it belongs to; a full mix replaces the camera sound.</p>
+          <table><tbody>
+            {audioTracks.map((t, i) => (
+              <tr key={t.id}><td>Audio {i + 1}</td>
+                <td className="muted">{!t.mic_for || t.mic_for === "mix" ? "Full mix / room" : `${people.find((x) => x.slug === t.mic_for)?.name ?? t.mic_for}’s mic`}</td></tr>
+            ))}
+          </tbody></table>
+        </div>
+      )}
 
       <h2><span className="step">02</span>Camera <em>angles.</em></h2>
       <div className="card">
@@ -255,11 +270,21 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
             </select>
           </div>
           <div>
+            <label htmlFor="look">Color grade</label>
+            <select id="look" value={String(p.outputs?.look ?? "cinematic")}
+              onChange={(e) => saveProject({ outputs: { ...p.outputs, look: e.target.value } })}>
+              <option value="cinematic">Cinematic (rich contrast, warm skin, cool shadows)</option>
+              <option value="natural">Natural (exposure &amp; color fixes only)</option>
+              <option value="punchy">Punchy (bold contrast &amp; color)</option>
+              <option value="none">None (as shot, white balance matched)</option>
+            </select>
+          </div>
+          <div>
             <label htmlFor="mics">Microphones</label>
             <select id="mics" value={String(p.outputs?.audio_mix ?? "auto")}
               onChange={(e) => saveProject({ outputs: { ...p.outputs, audio_mix: e.target.value } })}>
-              <option value="auto">Combine camera mics (closest mic per speaker)</option>
-              <option value="master">Main-audio camera only</option>
+              <option value="auto">{audioTracks.length ? "Audio recordings + closest camera mic" : "Combine camera mics (closest mic per speaker)"}</option>
+              <option value="master">{audioTracks.length ? "Audio recordings, else main camera" : "Main-sound camera only"}</option>
             </select>
           </div>
         </div>

@@ -31,6 +31,14 @@ class Camera:
 
 
 @dataclass
+class AudioTrack:
+    """An audio-only recording (recorder, mixer, lav mic). Synced to the master camera by its sound."""
+    id: str
+    files: list[str]                       # one recording, possibly split into chunks (in order)
+    person: str | None = None              # whose mic it is (person id), or None for a full mix / room recording
+
+
+@dataclass
 class Brand:
     show_name: str = "My Show"
     show_subtitle: str = ""
@@ -73,6 +81,7 @@ class AudioRules:
 @dataclass
 class Outputs:
     full_episode: bool = True
+    look: str = "cinematic"                # color grade: none | natural (correction only) | cinematic | punchy
     resolution: int = 1080                 # full episode + parts: 1080 or 2160 (4K, only when every camera shot 4K)
     parts_max_seconds: float = 300.0       # 0 disables; parts cut on camera changes, PCM audio, sample exact
     trailer: bool = True
@@ -91,6 +100,7 @@ class Project:
     out_dir: Path
     people: list[Person]
     cameras: list[Camera]
+    audio_tracks: list[AudioTrack] = field(default_factory=list)
     brand: Brand = field(default_factory=Brand)
     edit: EditRules = field(default_factory=EditRules)
     audio: AudioRules = field(default_factory=AudioRules)
@@ -158,6 +168,12 @@ def load(path: str | Path) -> Project:
         bad = (set(c.order) | set(c.frontal)) - ids
         if bad:
             raise ValueError(f"camera {c.id} references unknown people: {sorted(bad)}")
+    tracks = []
+    for t in d.get("audio_tracks") or []:
+        t = dict(t); t["files"] = [_resolve(base, f) for f in t["files"]]
+        if t.get("person") and t["person"] not in ids:
+            raise ValueError(f"audio track {t['id']} is for unknown person {t['person']}")
+        tracks.append(AudioTrack(**t))
     edit = d.get("edit", {}) or {}
     rem = [Removal(**r) for r in edit.pop("removals", []) or []]
     proj = Project(
@@ -166,6 +182,7 @@ def load(path: str | Path) -> Project:
         out_dir=Path(_resolve(base, d.get("out_dir", f"out/{path.stem}"))),
         people=people,
         cameras=cams,
+        audio_tracks=tracks,
         brand=Brand(**(d.get("brand") or {})),
         edit=EditRules(removals=rem, **edit),
         audio=AudioRules(**(d.get("audio") or {})),

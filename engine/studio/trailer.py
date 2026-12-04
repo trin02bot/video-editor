@@ -132,6 +132,7 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
         inp, pre = render.source_args(proj, sync, cam, k0, k1)
         g = gains.get(cam, [1, 1, 1])
         colf = "" if g == [1.0, 1.0, 1.0] else f"format=gbrp,colorchannelmixer=rr={g[0]:.3f}:gg={g[1]:.3f}:bb={g[2]:.3f},"
+        colf += render.cam_grade(proj, cam, look=False)             # exposure correction; the trailer has its own look
         cx, cy, cw, ch = crop
         nfr = k1 - k0
         f = (f"{pre}crop={cw}:{ch}:{cx}:{cy},{colf}scale=3840:2160:flags=lanczos,"

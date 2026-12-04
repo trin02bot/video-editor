@@ -151,11 +151,16 @@ def render_segments(proj: Project, sync: dict, gains: dict, edl: list[dict], seg
         g = gains.get(cam, [1, 1, 1])
         col = "" if g == [1.0, 1.0, 1.0] else f"format=gbrp,colorchannelmixer=rr={g[0]:.3f}:gg={g[1]:.3f}:bb={g[2]:.3f},"
         base = col
-        # attempt 1: GPU decode (if enabled) + full grade; then CPU decode, 1 thread; then without the look
-        tries = ([(True, True, "2")] if HWDEC else []) + [(False, True, "2"), (False, True, "1"), (False, False, "1")]
-        for k, (hw, look, threads) in enumerate(tries):
-            g2 = cam_grade(proj, cam, look=look)
-            col = (base or "format=gbrp,") + g2 if (base or g2) else ""
+        # GPU decode (if enabled) + full grade; then CPU decode; 1 thread; without the look; without any
+        # grading; without white-balance matching (last resort: the shot is never lost to an encoder crash)
+        tries = ([(True, "full", "2")] if HWDEC else []) + [(False, "full", "2"), (False, "full", "1"), (False, "corr", "1"),
+                                                            (False, "gains", "1"), (False, "raw", "1")]
+        for k, (hw, level, threads) in enumerate(tries):
+            g2 = cam_grade(proj, cam, look=level == "full") if level in ("full", "corr") else ""
+            b2 = base if level != "raw" else ""
+            col = (b2 or "format=gbrp,") + g2 if (b2 or g2) else ""
+            if k:
+                print(f"render: segment {i} retry {k} ({'gpu' if hw else 'cpu'} decode, {level}, {threads} thread)", flush=True)
             vf = f"{pre}crop={w}:{h}:{x}:{y},{col}scale={out_w}:{out_h}:flags=lanczos,setsar=1,{extra_vf}format=yuv420p"
             try:
                 run(["ffmpeg", "-v", "error", "-y", "-threads", threads] + (["-hwaccel", "cuda"] if hw else []) + inp

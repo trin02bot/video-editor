@@ -59,9 +59,9 @@ def tag_png(name: str, sub: str, st: dict, out: Path, scale: float = 1.0) -> Pat
     return out
 
 
-def windows(proj: Project, tw: list, total: float) -> list[tuple[float, float, int]]:
-    """(start, end, person) on the final timeline: each person's first real turn (>= 3 s), and again at
-    their next turn after 15 minutes without a tag."""
+def windows(proj: Project, tw: list, total: float) -> list[dict]:
+    """Automatic tags on the final timeline: each person's first real turn (>= 3 s), and again at their
+    next turn after 15 minutes without a tag."""
     runs, cur = [], None
     for a, b, _, who in tw:
         if cur and who == cur[2] and a - cur[1] < 1.0:
@@ -79,36 +79,79 @@ def windows(proj: Project, tw: list, total: float) -> list[tuple[float, float, i
         if who in last and a - last[who] < REPEAT_S:
             continue
         s = max(a, 0.6) + 0.4; e = min(s + SHOW_S, total - 0.5)
-        if e - s < 2.5 or any(not (e <= x or s >= y) for x, y, _ in out):   # never two tags at once
+        if e - s < 2.5 or any(not (e <= x["a"] or s >= x["b"]) for x in out):   # never two tags at once
             continue
-        out.append((s, e, who)); last[who] = s
+        p = proj.people[who]
+        out.append({"a": s, "b": e, "who": p.id, "name": p.name, "sub": subtitle(proj, who)}); last[who] = s
     return out
 
 
-def attach(proj: Project, edl_tl: list[dict], wins, out_w: int, out_h: int, log=print) -> list[dict]:
+def to_master(t: float, keep) -> float:
+    acc = 0.0
+    for a, b in keep:
+        d = (b - a) / FPS
+        if t < acc + d:
+            return a / FPS + t - acc
+        acc += d
+    return keep[-1][1] / FPS if keep else t
+
+
+def plan(proj: Project, tw: list, keep, total: float) -> list[dict]:
+    """The tags to draw: the user's own list when they edited it in the app (master-time starts, so they
+    follow later cuts), otherwise the automatic ones."""
+    from .deliver import map_time
+    lt = proj.outputs.lower_thirds or {}
+    if not lt.get("manual"):
+        return windows(proj, tw, total)
+    idx = {p.id: i for i, p in enumerate(proj.people)}; out = []
+    for t in sorted(lt.get("tags") or [], key=lambda t: float(t.get("start", 0))):
+        a = map_time(float(t.get("start", 0)), keep)
+        if a is None:                                     # that moment was cut from the episode
+            continue
+        who = t.get("who") or ""; i = idx.get(who)
+        name = (t.get("name") or "").strip() or (proj.people[i].name if i is not None else "")
+        if not name:
+            continue
+        sub = t.get("title") if t.get("title") is not None and str(t.get("title")).strip() else (subtitle(proj, i) if i is not None else "")
+        b = min(a + max(1.5, float(t.get("dur") or SHOW_S)), total - 0.2)
+        if out and a < out[-1]["b"]:                      # overlapping tags: the later one waits its turn
+            a = out[-1]["b"] + 0.2
+        if b - a >= 1.0:
+            out.append({"a": a, "b": b, "who": who, "name": name, "sub": str(sub or "").strip()})
+    return out
+
+
+def describe(tags: list[dict], keep) -> list[dict]:
+    """Tags as the app edits them: master-time start, duration, person, name, title."""
+    return [{"start": round(to_master(t["a"], keep), 3), "dur": round(t["b"] - t["a"], 2), "who": t["who"],
+             "name": t["name"], "title": t["sub"]} for t in tags]
+
+
+def attach(proj: Project, edl_tl: list[dict], wins: list[dict], out_w: int, out_h: int, log=print) -> list[dict]:
     """Copy of the timeline EDL where segments under a tag window carry a "tag" overlay (local times)."""
+    import hashlib
     st = style(proj)
     if not st["on"] or not wins:
         return edl_tl
     tdir = proj.work_dir / "titles"; tdir.mkdir(exist_ok=True)
     scale = out_h / 1080; pngs = {}
-    for _, _, who in wins:
-        if who not in pngs:
-            p = proj.people[who]
-            pngs[who] = str(tag_png(p.name, subtitle(proj, who), st, tdir / f"tag_{p.id}_{out_h}.png", scale))
+    for w in wins:
+        k = (w["name"], w["sub"])
+        if k not in pngs:
+            h = hashlib.sha1(repr((k, sorted(st.items()), out_h)).encode()).hexdigest()[:12]
+            pngs[k] = str(tag_png(w["name"], w["sub"], st, tdir / f"tag_{h}.png", scale))
     margin_x, y = int(90 * scale), int(out_h - 250 * scale)
     out, t = [], 0.0
     for s in edl_tl:
         d = dict(s); n = (s["k1"] - s["k0"]) / FPS
-        for a, b, who in wins:
-            if a < t + n and b > t:
-                w = Image.open(pngs[who]).width
-                x = margin_x if st["position"] != "right" else out_w - margin_x - w
-                d["tag"] = {"png": pngs[who], "a": round(a - t, 3), "b": round(b - t, 3), "x": x, "y": y,
-                            "style": [st[k] for k in sorted(st)]}
+        for w in wins:
+            if w["a"] < t + n and w["b"] > t:
+                png = pngs[(w["name"], w["sub"])]; pw = Image.open(png).width
+                x = margin_x if st["position"] != "right" else out_w - margin_x - pw
+                d["tag"] = {"png": png, "a": round(w["a"] - t, 3), "b": round(w["b"] - t, 3), "x": x, "y": y}
                 break
         out.append(d); t += n
-    log(f"titles: {len(wins)} name tags ({', '.join(proj.people[w].name for _, _, w in wins)})")
+    log(f"titles: {len(wins)} name tags ({', '.join(w['name'] for w in wins)})")
     return out
 
 

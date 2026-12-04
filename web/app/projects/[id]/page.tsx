@@ -8,7 +8,7 @@ import Processing from "@/components/Processing";
 import TranscriptEditor, { type Word } from "@/components/TranscriptEditor";
 import { projectStatus } from "@/lib/status";
 import { CaptionsView, CopyButton, TranscriptView, parsePostCaptions } from "@/components/TextOutputs";
-import VideoEditor from "@/components/VideoEditor";
+import VideoEditor, { type Tag } from "@/components/VideoEditor";
 import LowerThirds, { type LTStyle } from "@/components/LowerThirds";
 
 const KIND_LABEL: Record<string, string> = {
@@ -25,7 +25,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [words, setWords] = useState<Word[] | null>(null);
   const [kit, setKit] = useState<{ accent: string; show_name: string } | null>(null);
-  const [tl, setTl] = useState<{ keep: [number, number][]; fps: number; job: string } | null>(null);
+  const [tl, setTl] = useState<{ keep: [number, number][]; fps: number; job: string; tags: Tag[] } | null>(null);
   const [cutsDirty, setCutsDirty] = useState(false);
   const [dels, setDels] = useState<Deliverable[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
@@ -42,9 +42,9 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
     ]);
     if (a.data?.brand_kit_id) supabase.from("brand_kits").select("accent, show_name").eq("id", a.data.brand_kit_id).maybeSingle().then(({ data }) => setKit(data));
     setP(a.data); setPeople(b.data ?? []); setCams(c.data ?? []); setJobs(d.data ?? []); setDels(e.data ?? []);
-    const t = await supabase.from("transcripts").select("words, keep, keep_fps, keep_job").eq("project_id", params.id).maybeSingle();
+    const t = await supabase.from("transcripts").select("words, keep, keep_fps, keep_job, tags").eq("project_id", params.id).maybeSingle();
     setWords((t.data?.words as Word[] | undefined) ?? null);
-    setTl(t.data?.keep ? { keep: t.data.keep as [number, number][], fps: t.data.keep_fps ?? 30, job: t.data.keep_job } : null);
+    setTl(t.data?.keep ? { keep: t.data.keep as [number, number][], fps: t.data.keep_fps ?? 30, job: t.data.keep_job, tags: (t.data.tags as Tag[] | null) ?? [] } : null);
   }
   useEffect(() => {
     if (!uid) return;
@@ -124,6 +124,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   }
 
   const st = projectStatus(p.status, job);
+  const lt = (p.outputs?.lower_thirds ?? {}) as { manual?: boolean; tags?: Tag[] } & Record<string, unknown>;
   const kitAccent = kit?.accent ?? "#2F8BFF", kitShow = kit?.show_name ?? "";
   const outputs = Object.entries(KIND_LABEL).filter(([k]) => k !== "inspect").map(([kind, label]) => {
     const all = dels.filter((d) => d.kind === kind);
@@ -260,13 +261,16 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         <h2>Edit the <em>video.</em></h2>
         <div className="card">
           {tl && tl.job === eDel.job_id ? (<>
-            <VideoEditor src={urls[eDel.id]} keep={tl.keep} fps={tl.fps} removals={p.removals} disabled={gone || working}
+            <VideoEditor src={urls[eDel.id]} keep={tl.keep} fps={tl.fps} removals={p.removals} disabled={gone}
               onChange={(r) => { saveProject({ removals: r }); setCutsDirty(true); }}
-              note="Cuts are made on the original recordings, so the sound and picture stay in sync." />
+              note="Cuts are made on the original recordings, so the sound and picture stay in sync."
+              people={people} manual={!!lt.manual} tags={lt.manual ? (lt.tags ?? []) : tl.tags}
+              onTags={(tags) => { saveProject({ outputs: { ...p.outputs, lower_thirds: { ...lt, manual: true, tags } } }); setCutsDirty(true); }}
+              onResetTags={() => { const { manual: _m, tags: _t, ...rest } = lt; saveProject({ outputs: { ...p.outputs, lower_thirds: rest } }); setCutsDirty(true); }} />
             <div className="row" style={{ justifyContent: "space-between", marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--line)", gap: 12, flexWrap: "wrap" }}>
-              <span className="dim" style={{ fontSize: 13 }}>Applying re-renders only what changed. Parts, transcript, captions and clips update too.</span>
+              <span className="dim" style={{ fontSize: 13 }}>{working ? "An edit is running: mark your cuts and name tags now, then Apply when it finishes." : "Applying re-renders only what changed. Parts, transcript, captions and clips update too."}</span>
               <button disabled={!mapped || gone || working || !cutsDirty} onClick={() => { setCutsDirty(false); queue("full", { reason: "cuts" }); }}>
-                <Icon name="scissors" size={16} />Apply cuts
+                <Icon name="scissors" size={16} />Apply changes
               </button>
             </div>
           </>) : (

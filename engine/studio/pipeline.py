@@ -130,9 +130,12 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     edl = multicam.build(proj, fc, path, segs, sy, S.log)
     edl_tl, keep = multicam.apply_removals(proj, fc, edl, removals, sy)
     (proj.work_dir / "edl_timeline.json").write_text(json.dumps({"edl": edl_tl, "keep": keep}))
-    if proj.limit is None:                            # final time -> master time map, for cutting the finished video in the app
-        tf = proj.work_dir / "timeline.json"; tf.write_text(json.dumps({"fps": FPS, "keep": keep})); S.output("timeline", str(tf))
     tw = deliver.timeline_words(segs, keep, path, len(proj.people))
+    total = sum(s["k1"] - s["k0"] for s in edl_tl) / FPS
+    tags = titles.plan(proj, tw, keep, total)
+    if proj.limit is None:                            # final->master map + name tags, for editing the finished video in the app
+        tf = proj.work_dir / "timeline.json"
+        tf.write_text(json.dumps({"fps": FPS, "keep": keep, "tags": titles.describe(tags, keep)})); S.output("timeline", str(tf))
     S.stage("color"); gains = render.color_match(proj, sy, S.log); render.grade(proj, sy, gains, S.log)
     S.stage("audio"); final_master = audio.level(proj, path, segs, S.log, src=audio.mix_cameras(proj, sy, path, segs, S.log))
     ep_dir = proj.work_dir / "episode"; ep_dir.mkdir(exist_ok=True)
@@ -140,8 +143,7 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     out = {}
     if want("episode") and proj.outputs.full_episode:
         S.stage("episode")
-        total = sum(s["k1"] - s["k0"] for s in edl_tl) / FPS
-        edl_r = titles.attach(proj, edl_tl, titles.windows(proj, tw, total), W, Hh, S.log)
+        edl_r = titles.attach(proj, edl_tl, tags, W, Hh, S.log)
         files = render.render_segments(proj, sy, gains, edl_r, ep_dir / "seg", W, Hh,
                                        progress=lambda p: (S.d.update(progress=(STAGES.index("episode") + p) / len(STAGES)), S.save()))
         video = render.concat(files, ep_dir / "video.mp4")

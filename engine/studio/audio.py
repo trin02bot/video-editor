@@ -117,7 +117,7 @@ def mix_cameras(proj: Project, sync: dict, path: np.ndarray, segs, log=print) ->
             cand = int(np.argmax(rel))
             best[p] = cand if cand and rel[cand] - rel[0] >= 3.0 else 0
             why = f"+{rel[best[p]] - rel[0]:.1f} dB closer than the master mic" if best[p] else "master camera mic"
-        log(f"audio mix: {proj.people[p].name} -> {names[best[p]]} ({why})")
+        log(f"audio mix: {proj.people[p].name} -> {names[best[p]]} ({why}; gain {gain[best[p], p]:+.1f} dB)")
     if not best.any():
         log("audio mix: the master mic is best for everyone - keeping it")
         return src

@@ -44,11 +44,12 @@ def run(proj: Project, log=print) -> dict:
         log(f"sync: master camera {m.id} has {len(m.files)} files, joined into {len(M16)/16000/60:.1f} min")
     sources = [(c.id, c.files, c.master_audio) for c in proj.cameras] + [(t.id, t.files, False) for t in proj.audio_tracks]
     for cid, files, is_master in sources:
-        for f in files:
+        for k, f in enumerate(files):
             if is_master:
                 continue
             log(f"sync: {Path(f).name}")
-            b16 = media.extract_audio(f, aud / (Path(f).stem + "_16.wav"))
+            # named by source + position, never by file name: "Guest1.mp4" and "Guest1.wav" are different recordings
+            b16 = media.extract_audio(f, aud / f"sync_{cid}_{k:02d}_16.wav")
             _, B16 = media.read_wav(b16)
             lag, peak = _gcc(M4, ss.resample_poly(B16, 1, 4))
             off = lag / 4000.0

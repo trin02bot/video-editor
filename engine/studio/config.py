@@ -73,6 +73,8 @@ class EditRules:
 @dataclass
 class AudioRules:
     mix: str = "auto"                      # "auto": use each camera's mic for the person it sits closest to; "master": master camera only
+    main: str = ""                         # id of the one recording/camera to use as THE soundtrack ("" = automatic).
+                                           # A separate recording also sets the episode's span: it starts and ends with it.
     level_guests: bool = True              # raise quieter speakers to match the host
     loudness_lufs: float = -16.0           # podcast standard (-14 for social)
     true_peak: float = -1.5

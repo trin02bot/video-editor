@@ -147,9 +147,13 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
             dt.append("fade=t=in:st=0:d=0.45")
         grad = tmp / f"grad_{mode}.png"; _gradient(grad, mode)
         out = tmp / f"b{i:02d}.mp4"
-        run(["ffmpeg", "-v", "error", "-y"] + inp + ["-filter_complex",
-             f"[0:v]{f}[b0];movie={grad}[g];[b0][g]overlay=0:0:format=auto,{','.join(dt + ['format=yuv420p'])}[v]",
-             "-map", "[v]", "-frames:v", str(nfr)] + render.ENC + [str(out)])
+        cmd = ["ffmpeg", "-v", "error", "-y"] + inp + ["-filter_complex",
+               f"[0:v]{f}[b0];movie={grad}[g];[b0][g]overlay=0:0:format=auto,{','.join(dt + ['format=yuv420p'])}[v]",
+               "-map", "[v]", "-frames:v", str(nfr)] + render.ENC + [str(out)]
+        try:
+            run(cmd)
+        except Exception:                                # occasional decoder crash: retry single-threaded
+            run(cmd[:4] + ["-threads", "1", "-filter_threads", "1"] + cmd[4:])
         clips.append((out, k0, k1)); starts.append(t_acc); t_acc += nfr / FPS
     card = title_card(proj, fc, sync, tmp)
     render.concat([c for c, _, _ in clips] + [card], tmp / "video.mp4")

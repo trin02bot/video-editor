@@ -324,8 +324,19 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
             </select>
           </div>
           <div>
+            <label htmlFor="mainaudio">Main audio</label>
+            <select id="mainaudio" value={String(p.outputs?.audio_main ?? "")}
+              onChange={(e) => saveProject({ outputs: { ...p.outputs, audio_main: e.target.value } })}>
+              <option value="">Automatic (best mic for whoever is talking)</option>
+              {audioTracks.map((t) => (
+                <option key={t.id} value={t.label}>Recording {t.label}{!t.mic_for || t.mic_for === "mix" ? " (full mix)" : ` (${people.find((x) => x.slug === t.mic_for)?.name ?? t.mic_for}’s mic)`} only, episode starts &amp; ends with it</option>
+              ))}
+              {video.map((c) => <option key={c.id} value={c.label}>Camera {c.label} sound only</option>)}
+            </select>
+          </div>
+          <div>
             <label htmlFor="mics">Microphones</label>
-            <select id="mics" value={String(p.outputs?.audio_mix ?? "auto")}
+            <select id="mics" disabled={!!p.outputs?.audio_main} value={String(p.outputs?.audio_mix ?? "auto")}
               onChange={(e) => saveProject({ outputs: { ...p.outputs, audio_mix: e.target.value } })}>
               <option value="auto">{audioTracks.length ? "Audio recordings + closest camera mic" : "Combine camera mics (closest mic per speaker)"}</option>
               <option value="master">{audioTracks.length ? "Audio recordings, else main camera" : "Main-sound camera only"}</option>

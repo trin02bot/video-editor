@@ -57,8 +57,8 @@ def _settings_changed(proj: Project, log) -> None:
     """Drop caches whose inputs changed since the last run (output size changes every crop; mic mode the audio)."""
     f = proj.work_dir / "settings.json"
     now = {"size": list(proj.out_size), "mix": proj.audio.mix, "look": proj.outputs.look,
-           "tracks": [[t.id, t.person] for t in proj.audio_tracks],
-           "who": [[c.id, c.order, c.frontal] for c in proj.cameras], "audio_v": 2, "clean": 1}
+           "tracks": [[t.id, t.person] for t in proj.audio_tracks], "main": proj.audio.main or "",
+           "who": [[c.id, c.order, c.frontal] for c in proj.cameras], "audio_v": 3, "clean": 1}
     old = json.loads(f.read_text()) if f.exists() else now
     if f.exists() and old.get("audio_v") != now["audio_v"]:   # channel handling changed: re-extract audio + re-sync
         log("settings: improved audio channel handling - re-extracting sound and re-syncing")
@@ -71,7 +71,7 @@ def _settings_changed(proj: Project, log) -> None:
         log(f"settings: color look {old.get('look')} -> {now['look']}, re-rendering"); invalidate(proj, "episode"); invalidate(proj, "trailer")
     if f.exists() and old.get("clean") != now["clean"]:        # voice cleanup chain improved: redo the audio master
         log("settings: improved voice cleanup - redoing audio"); invalidate(proj, "audio")
-    if old.get("mix") != now["mix"] or old.get("tracks", now["tracks"]) != now["tracks"]:
+    if old.get("mix") != now["mix"] or old.get("tracks", now["tracks"]) != now["tracks"] or old.get("main", "") != now["main"]:
         log("settings: microphones changed, redoing audio"); invalidate(proj, "audio")
     f.write_text(json.dumps(now))
 
@@ -117,6 +117,13 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
         wf = proj.work_dir / "words.json"; wf.write_text(json.dumps(words)); S.output("words", str(wf))
     S.stage("edit")
     removals = multicam.removal_ranges(proj, segs)
+    span = audio.main_span(proj, sy) if proj.limit is None else None
+    if span:                                          # cameras rolled before/after the chosen audio: start and end with it
+        dur = sy["master"]["duration"]; a, b = max(0.0, span[0] + 0.05), min(dur, span[1] - 0.05)
+        if a > 0.5:
+            removals = sorted(removals + [(0.0, a)]); S.log(f"edit: episode starts when the main audio starts ({a:.1f}s into the cameras)")
+        if dur - b > 0.5:
+            removals = sorted(removals + [(b, dur)]); S.log(f"edit: episode ends when the main audio ends ({dur - b:.1f}s of camera footage after it)")
     _drop_cut_clips(proj, removals, S.log)
     for a, b in removals:
         S.log(f"edit: removing {a:.2f}-{b:.2f}s ({b-a:.1f}s)")

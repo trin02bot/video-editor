@@ -15,7 +15,7 @@ export default function LowerThirds({ style, brandAccent, people, showName, gues
   style: LTStyle; brandAccent: string; people: Person[]; showName: string; guestSub: string;
   onStyle: (s: LTStyle) => void; onTitle: (p: Person, title: string) => void;
 }) {
-  const s = { on: true, name_color: "#FFFFFF", box: "#0C0C0E", box_opacity: 0.78, position: "left", ...style };
+  const s = { on: true, name_color: "#FFFFFF", box: "#0C0C0E", box_opacity: 0.78, position: "auto", ...style };
   const accent = s.accent || brandAccent || "#2F8BFF"; const sub = s.sub_color || accent;
   const [titles, setTitles] = useState<Record<string, string>>({});
   const set = (patch: LTStyle) => onStyle({ ...style, ...patch });
@@ -39,12 +39,12 @@ export default function LowerThirds({ style, brandAccent, people, showName, gues
       <div style={{ position: "relative", aspectRatio: "16 / 9", maxWidth: 560, borderRadius: 12, overflow: "hidden",
         background: "linear-gradient(135deg,#3a3f4a,#1b1d22)", opacity: s.on === false ? 0.4 : 1 }}>
         {sample && (
-          <div style={{ position: "absolute", bottom: "12%", [s.position === "right" ? "right" : "left"]: "4.7%", display: "flex",
-            borderRadius: 8, overflow: "hidden", background: hex(s.box, Number(s.box_opacity)) }}>
-            <div style={{ width: 6, background: accent }} />
-            <div style={{ padding: "6px 14px 7px" }}>
-              <div style={{ color: s.name_color, fontWeight: 800, fontSize: 19, lineHeight: 1.2 }}>{sample.name}</div>
-              <div style={{ color: sub, fontWeight: 600, fontSize: 11, letterSpacing: ".04em", textTransform: "uppercase" }}>{subFor(sample)}</div>
+          <div style={{ position: "absolute", bottom: "10%", [s.position === "right" ? "right" : "left"]: s.position === "auto" ? "18%" : "3.6%", display: "flex",
+            borderRadius: 4, overflow: "hidden", background: hex(s.box, Number(s.box_opacity)) }}>
+            <div style={{ width: 3, background: accent }} />
+            <div style={{ padding: "4px 10px 5px" }}>
+              <div style={{ color: s.name_color, fontWeight: 800, fontSize: 10, lineHeight: 1.25 }}>{sample.name}</div>
+              <div style={{ color: sub, fontWeight: 600, fontSize: 6, letterSpacing: ".04em", textTransform: "uppercase" }}>{subFor(sample)}</div>
             </div>
           </div>
         )}
@@ -62,9 +62,9 @@ export default function LowerThirds({ style, brandAccent, people, showName, gues
           <input type="range" min={0.3} max={1} step={0.05} value={Number(s.box_opacity)} onChange={(e) => set({ box_opacity: +e.target.value })} style={{ width: 110 }} />
         </label>
         <label style={{ display: "flex", alignItems: "center", gap: 8, margin: 0 }}>
-          <span style={{ fontSize: 14 }}>Side</span>
+          <span style={{ fontSize: 14 }}>Placement</span>
           <select value={s.position} onChange={(e) => set({ position: e.target.value })} style={{ width: "auto" }}>
-            <option value="left">Left</option><option value="right">Right</option>
+            <option value="auto">Under the person (like TV)</option><option value="left">Always left</option><option value="right">Always right</option>
           </select>
         </label>
       </div>

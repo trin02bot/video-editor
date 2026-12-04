@@ -88,7 +88,10 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
     setConfirmDelete(false);
     await saveProject({ footage_delete_at: new Date().toISOString() } as Partial<Project>);
   }
+  const working = jobs.some((j) => j.status === "queued" || j.status === "running");
   async function queue(kind: string, params: Record<string, unknown> = {}) {
+    if (working) return;                                  // one job per episode at a time
+    setJobs([{ id: "pending", project_id: p!.id, kind, params, status: "queued", stage: null, progress: 0, log: [], error: null, created_at: new Date().toISOString() }, ...jobs]);
     await supabase.from("jobs").insert({ project_id: p!.id, kind, params }); load();
   }
 
@@ -294,12 +297,12 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
           <input aria-label="Preview start minute" type="number" className="mono" style={{ width: 90 }} value={preview.start} onChange={(e) => setPreview({ ...preview, start: +e.target.value })} />
           <span className="muted">to</span>
           <input aria-label="Preview end minute" type="number" className="mono" style={{ width: 90 }} value={preview.end} onChange={(e) => setPreview({ ...preview, end: +e.target.value })} />
-          <button className="ghost" disabled={!mapped || gone} onClick={() => queue("preview", { start: preview.start * 60, end: preview.end * 60, only: ["episode", "trailer"] })}>Make preview</button>
+          <button className="ghost" disabled={!mapped || gone || working} onClick={() => queue("preview", { start: preview.start * 60, end: preview.end * 60, only: ["episode", "trailer"] })}>Make preview</button>
         </div>
         <div className="row" style={{ marginTop: 16 }}>
-          <button disabled={!mapped || gone} onClick={() => queue("full")}><Icon name="spark" size={16} />Edit full episode</button>
-          <button className="ghost" disabled={!mapped || gone} onClick={() => queue("redo", { stage: "edit" })}>Re-edit with new settings</button>
-          <button className="quiet" disabled={gone} onClick={() => queue("inspect")}>Re-check faces</button>
+          <button disabled={!mapped || gone || working} onClick={() => queue("full")}><Icon name="spark" size={16} />{working ? "Working…" : "Edit full episode"}</button>
+          <button className="ghost" disabled={!mapped || gone || working} onClick={() => queue("redo", { stage: "edit" })}>Re-edit with new settings</button>
+          <button className="quiet" disabled={gone || working} onClick={() => queue("inspect")}>Re-check faces</button>
         </div>
       </div>
     </>

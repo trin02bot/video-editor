@@ -91,7 +91,11 @@ export default function NewProject() {
   useEffect(() => {
     if (!uid) return;
     supabase.from("members").select("org_id").eq("user_id", uid).limit(1).single().then(({ data }) => data && setOrg(data.org_id));
-    supabase.from("brand_kits").select("*").then(({ data }) => setKits(data ?? []));
+    supabase.from("brand_kits").select("*").then(({ data }) => {
+      setKits(data ?? []);
+      const k = new URLSearchParams(location.search).get("kit");          // "New episode" on a show's row
+      if (k && (data ?? []).some((x) => x.id === k)) setF((f) => ({ ...f, kit: k }));
+    });
   }, [uid]);
 
   async function addSource(projectId: string, camId: string, s: Src) {

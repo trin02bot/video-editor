@@ -212,7 +212,7 @@ def save_timeline(job, path: str) -> None:
     """Final-time -> master-time map of this edit, so the app can cut the finished video by its own clock."""
     t = json.loads(Path(path).read_text())
     r = http.post(f"{URL}/rest/v1/transcripts", json={"project_id": job["project_id"], "keep": t["keep"], "keep_fps": t["fps"],
-                                                       "keep_job": job["id"], "tags": t.get("tags") or [], "updated_at": "now()"},
+                                                       "keep_job": job["id"], "tags": t.get("tags") or [], "shots": t.get("shots") or [], "updated_at": "now()"},
                   headers={"Prefer": "resolution=merge-duplicates,return=minimal"})
     r.raise_for_status()
 
@@ -303,6 +303,8 @@ def handle(job):
         update("projects", job["project_id"], status="review")
         if job["kind"] in ("full", "redo"):            # delivered: start the raw-footage deletion countdown
             cleanup.schedule(job["project_id"], http)
+            if not (params.get("only")):                # a new version is waiting for the client's review
+                update("projects", job["project_id"], review_status="ready", approved_at=None)
     except fetch.LinkError as e:
         update("jobs", job["id"], status="failed", error=f"Footage link problem: {e}", finished_at="now()")
         update("projects", job["project_id"], status="failed")

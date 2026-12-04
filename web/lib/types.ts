@@ -3,7 +3,10 @@ export type Project = {
   guest_line: string; guest_subline: string; angles: string[]; removals: Removal[];
   outputs: Record<string, unknown>; status: string; created_at: string;
   footage_delete_at: string | null; footage_deleted_at: string | null;
+  review_status?: "none" | "ready" | "changes" | "approved"; approved_at?: string | null;
 };
+export type ReviewNote = { id: string; project_id: string; job_id: string | null; t: number; master_t: number | null; body: string;
+  author_id: string | null; author_name: string; status: "draft" | "sent" | "resolved"; created_at: string };
 export type Removal = { phrase_start?: string; phrase_end?: string; start?: number; end?: number; note?: string };
 export type Person = { id: string; project_id: string; slug: string; name: string; role: "host" | "guest"; title?: string };
 export type Camera = { id: string; project_id: string; label: string; master_audio: boolean; person_order: string[]; frontal: string[]; kind: "video" | "audio"; mic_for: string | null };

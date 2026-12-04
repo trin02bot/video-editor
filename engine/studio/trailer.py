@@ -128,16 +128,17 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
                 s2 = _fit(serif, SERIF, 66, maxw); items.append((serif, SERIF, s2, "white", y, when(serif, 0.4))); y += int(s2 * 1.0)
             if big:
                 s3 = _fit(big, SANS, 165, maxw); items.append((big, SANS, s3, accent, y, when(big, 0.6)))
-        cam = shot.split(":")[0]
-        inp, pre = render.source_args(proj, sync, cam, k0, k1)
-        g = gains.get(cam, [1, 1, 1])
-        colf = "" if g == [1.0, 1.0, 1.0] else f"format=gbrp,colorchannelmixer=rr={g[0]:.3f}:gg={g[1]:.3f}:bb={g[2]:.3f},"
-        colf += render.cam_grade(proj, cam, look=False)             # exposure correction; the trailer has its own look
-        cx, cy, cw, ch = crop
+        # the camera footage goes through the same proven path as the episode (GPU decode, retries, grade);
+        # titles, zoom and fades are added on top of that clean 1080p shot
         nfr = k1 - k0
-        f = (f"{pre}crop={cw}:{ch}:{cx}:{cy},{colf}scale=3840:2160:flags=lanczos,"
-             f"zoompan=z='1+0.07*on/{nfr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps=30,"
-             f"eq=contrast=1.07:brightness=-0.025:saturation=0.88")
+        try:
+            base = render.render_segments(proj, sync, gains, [{"k0": k0, "k1": k1, "shot": shot, "crop": crop}],
+                                          tmp / f"seg{i:02d}", 1920, 1080)[0]
+        except Exception as e:
+            log(f"trailer: bite {i + 1} dropped (footage would not render: {str(e).splitlines()[0][:80]})"); continue
+        inp = ["-i", str(base)]
+        f = (f"scale=3840:2160:flags=lanczos,"
+             f"zoompan=z='1+0.07*on/{nfr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps=30")
         dt = []
         for (txt, font, size, colr, yy, ta) in items:
             xe = {"left": "110", "right": "w-tw-110"}.get(mode, "(w-tw)/2")
@@ -150,8 +151,8 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
         cmd = ["ffmpeg", "-v", "error", "-y"] + inp + ["-filter_complex",
                f"[0:v]{f}[b0];movie={grad}[g];[b0][g]overlay=0:0:format=auto,{','.join(dt + ['format=yuv420p'])}[v]",
                "-map", "[v]", "-frames:v", str(nfr)] + render.ENC + [str(out)]
-        simple = [c.replace(f"scale=3840:2160:flags=lanczos,zoompan=z='1+0.07*on/{nfr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps=30",
-                            "scale=1920:1080:flags=lanczos") if isinstance(c, str) else c for c in cmd]
+        simple = [c.replace(f,
+                            "null") if isinstance(c, str) else c for c in cmd]
         ok = False
         for attempt in (cmd, cmd[:4] + ["-threads", "1", "-filter_threads", "1"] + cmd[4:], simple):
             try:                                         # ffmpeg can crash on one bite: retry simpler, then drop just that bite
@@ -161,6 +162,8 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
         if not ok:
             log(f"trailer: bite {i + 1} dropped"); continue
         clips.append((out, k0, k1)); starts.append(t_acc); t_acc += nfr / FPS
+    if not clips:
+        log("trailer: no lines could be rendered"); return None
     card = title_card(proj, fc, sync, tmp)
     render.concat([c for c, _, _ in clips] + [card], tmp / "video.mp4")
     # voice

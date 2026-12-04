@@ -19,6 +19,7 @@ ENC = ["-an", "-c:v", "libx264", "-preset", os.environ.get("STUDIO_X264_PRESET",
        "-colorspace", "bt709", "-color_range", "tv", "-r", str(FPS), "-video_track_timescale", "30000",
        "-x264-params", "keyint=60:min-keyint=1:scenecut=0"]
 ENC_4K = [("18" if a == "17" else a) for a in ENC]           # 4K: same settings (segments still stream-copy), CRF 18
+HWDEC = os.environ.get("STUDIO_HWDEC") == "1"           # decode sources on the GPU's video engine (NVDEC)
 WORKERS = int(os.environ.get("STUDIO_WORKERS", max(1, (os.cpu_count() or 4) // 2)))
 
 
@@ -149,11 +150,21 @@ def render_segments(proj: Project, sync: dict, gains: dict, edl: list[dict], seg
         x, y, w, h = s["crop"]
         g = gains.get(cam, [1, 1, 1])
         col = "" if g == [1.0, 1.0, 1.0] else f"format=gbrp,colorchannelmixer=rr={g[0]:.3f}:gg={g[1]:.3f}:bb={g[2]:.3f},"
-        if col or cam_grade(proj, cam):
-            col = (col or "format=gbrp,") + cam_grade(proj, cam)
-        vf = f"{pre}crop={w}:{h}:{x}:{y},{col}scale={out_w}:{out_h}:flags=lanczos,setsar=1,{extra_vf}format=yuv420p"
-        run(["ffmpeg", "-v", "error", "-y", "-threads", "2"] + inp + ["-frames:v", str(n), "-vf", vf]
-            + (ENC_4K if out_h >= 2160 else ENC) + [str(f)])
+        base = col
+        # attempt 1: GPU decode (if enabled) + full grade; then CPU decode, 1 thread; then without the look
+        tries = ([(True, True, "2")] if HWDEC else []) + [(False, True, "2"), (False, True, "1"), (False, False, "1")]
+        for k, (hw, look, threads) in enumerate(tries):
+            g2 = cam_grade(proj, cam, look=look)
+            col = (base or "format=gbrp,") + g2 if (base or g2) else ""
+            vf = f"{pre}crop={w}:{h}:{x}:{y},{col}scale={out_w}:{out_h}:flags=lanczos,setsar=1,{extra_vf}format=yuv420p"
+            try:
+                run(["ffmpeg", "-v", "error", "-y", "-threads", threads] + (["-hwaccel", "cuda"] if hw else []) + inp
+                    + ["-frames:v", str(n), "-vf", vf] + (ENC_4K if out_h >= 2160 else ENC) + [str(f)])
+                if _frames(f) == n:
+                    return f
+            except RuntimeError:
+                if k == len(tries) - 1:
+                    raise
         return f
     done = 0; files = [None] * len(edl)
     with ThreadPoolExecutor(WORKERS) as ex:

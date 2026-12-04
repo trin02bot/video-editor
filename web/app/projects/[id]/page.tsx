@@ -66,7 +66,9 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   }, [cams, people]);
 
   if (!p) return <p className="muted">Loading…</p>;
-  const job = jobs[0];
+  // the job to show: the one actually working, else the latest that wasn't a skipped duplicate click
+  const job = jobs.find((j) => j.status === "running") ?? jobs.find((j) => j.status === "queued")
+    ?? jobs.find((j) => !(j.error ?? "").startsWith("Skipped:"));
   const inspect = dels.filter((d) => d.kind === "inspect");
   const video = cams.filter((c) => (c.kind ?? "video") === "video");
   const audioTracks = cams.filter((c) => c.kind === "audio");

@@ -16,8 +16,9 @@ STAGES = ["sync", "transcribe", "faces", "speakers", "edit", "color", "audio", "
 
 
 class Status:
-    def __init__(self, proj: Project):
+    def __init__(self, proj: Project, on_output=None):
         self.f = proj.work_dir / "status.json"; self.d = {"stage": None, "progress": 0.0, "log": [], "outputs": {}, "started": time.time()}
+        self.on_output = on_output
 
     def stage(self, name):
         self.d["stage"] = name; self.d["progress"] = STAGES.index(name) / len(STAGES); self.save()
@@ -27,6 +28,11 @@ class Status:
 
     def output(self, key, val):
         self.d["outputs"][key] = val; self.save()
+        if self.on_output and val:
+            try:
+                self.on_output(key, val)              # deliver right away (the worker uploads it)
+            except Exception as e:
+                self.log(f"delivery of {key} failed, will retry at the end: {e}")
 
     def save(self):
         self.f.write_text(json.dumps(self.d, indent=1, default=str))
@@ -65,8 +71,8 @@ def _settings_changed(proj: Project, log) -> None:
     f.write_text(json.dumps(now))
 
 
-def run(proj: Project, only: list[str] | None = None) -> dict:
-    S = Status(proj); want = lambda s: only is None or s in only
+def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
+    S = Status(proj, on_output); want = lambda s: only is None or s in only
     _settings_changed(proj, S.log)
     W, Hh = proj.out_size
     if int(proj.outputs.resolution) >= 2160 and W < 3840:
@@ -110,13 +116,19 @@ def run(proj: Project, only: list[str] | None = None) -> dict:
         S.output("transcript", out.get("transcript"))
     if want("trailer") and proj.outputs.trailer:
         S.stage("trailer")
-        t = trailer.build(proj, sy, fc, path, segs, gains, final_master, removals, S.log)
+        try:
+            t = trailer.build(proj, sy, fc, path, segs, gains, final_master, removals, S.log)
+        except Exception as e:                        # the episode is already delivered; don't lose it to the trailer
+            S.log(f"trailer: skipped ({str(e).splitlines()[0][:160]})"); t = None
         if t:
             out["trailer"] = str(t); S.output("trailer", str(t))
     clips = []
     if want("shorts") and proj.outputs.shorts:
         S.stage("shorts")
-        clips = shorts.build(proj, sy, fc, path, segs, gains, final_master, removals, S.log)
+        try:
+            clips = shorts.build(proj, sy, fc, path, segs, gains, final_master, removals, S.log)
+        except Exception as e:
+            S.log(f"shorts: skipped ({str(e).splitlines()[0][:160]})"); clips = []
         out["shorts"] = [c["file"] for c in clips]; S.output("shorts", out["shorts"])
     if want("post_captions") and proj.outputs.post_captions and clips:
         S.stage("post_captions")

@@ -265,6 +265,18 @@ def export_excerpt(job):
         update("jobs", job["id"], status="failed", finished_at="now()", error=msg)
 
 
+def music_library(org: str, dst: Path) -> dict[str, list[str]]:
+    """Songs the studio uploaded, by mood (footage/<org>/music/<mood>/...), downloaded once."""
+    out: dict[str, list[str]] = {}
+    for mood in ("trailer", "emotional", "promo"):
+        r = http.post(f"{URL}/storage/v1/object/list/footage", json={"prefix": f"{org}/music/{mood}/", "limit": 100})
+        if r.status_code >= 400:
+            continue
+        names = [o["name"] for o in r.json() if o.get("name") and not o["name"].startswith(".")]
+        out[mood] = [str(download("footage", f"{org}/music/{mood}/{n}", dst / mood / n)) for n in sorted(names)]
+    return {k: v for k, v in out.items() if v}
+
+
 def fast_export(job):
     """Export only new cuts: cut the finished episode file itself (frame-accurate, mostly stream copy) instead of
     re-running the edit. Doesn't need the raw footage."""
@@ -361,6 +373,11 @@ def handle(job):
         except fetch.LinkError as e:
             update("jobs", job["id"], status="failed", error=f"Footage link problem: {e}", finished_at="now()")
             update("projects", job["project_id"], status="failed"); return
+    if job["kind"] in ("full", "redo"):               # the studio's own music library (uploaded on the Brand kits page)
+        try:
+            proj.music_library = music_library(select("projects", id=job["project_id"])[0]["org_id"], pdir / "music")
+        except Exception as e:
+            print("music library skipped:", e, flush=True)
     if job["kind"] in ("full", "redo"):               # what worked before for this show steers the clip picker
         try:
             from . import social

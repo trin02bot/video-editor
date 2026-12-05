@@ -537,8 +537,21 @@ def render_flow(ctx: dict, els: list[dict], flow: str, name: str, caps: str, fin
          "-map", "[aout]", "-ar", str(SR), "-c:a", "pcm_s16le", str(vw)])
     mix = tmp / f"mix_{tag}.wav"
     music = None
-    if proj.outputs.trailer_music:                       # every format has its own original music
-        kind = flows.IDENTITY[flow][3]; mf = tmp / f"music_{tag}.wav"
+    lib = getattr(proj, "music_library", None) or {}
+    kind = flows.IDENTITY[flow][3]
+    mood = {"epic": "trailer", "tension": "trailer", "ambient": "emotional", "upbeat": "promo", "beat": "promo", "pulse": "promo"}.get(kind, "trailer")
+    if proj.outputs.trailer_music and (lib.get(mood) or lib.get("trailer")):     # a real song from the studio's library wins
+        songs = lib.get(mood) or lib["trailer"]
+        import zlib
+        song = songs[zlib.crc32(f"{proj.name}:{flow}".encode()) % len(songs)]
+        music = tmp / f"music_{tag}.wav"
+        cut = (el_at := [starts[i] for i, el in enumerate(els[:len(starts)]) if el["t"] == "freeze"]) and el_at[0]
+        silence = f",volume=enable='between(t\\,{cut:.2f}\\,{title_at:.2f})':volume=0" if cut else ""     # dead air on a cliffhanger
+        run(["ffmpeg", "-v", "error", "-y", "-i", song, "-af",
+             f"atrim=0:{total:.3f},asetpts=PTS-STARTPTS,afade=t=in:d=0.4,afade=t=out:st={max(0, total - 1.8):.2f}:d=1.8{silence},"
+             f"loudnorm=I=-18:TP=-2,aresample={SR}", "-ac", "2", str(music)])
+    elif proj.outputs.trailer_music:                     # otherwise each format's own generated music
+        mf = tmp / f"music_{tag}.wav"
         el_at = lambda pred: [starts[i] for i, el in enumerate(els[:len(starts)]) if pred(el)]
         if kind == "beat":
             music = Path(score.beat_score(mf, total, flows.BPM, (el_at(lambda e: e.get("hero")) or [title_at])[0], title_at))

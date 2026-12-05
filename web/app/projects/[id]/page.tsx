@@ -289,15 +289,17 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         {eDel && (
           <div className="row" style={{ gap: 10 }}>
             <details className="dl-menu" style={{ position: "relative" }}>
-              <summary className="btn ghost" style={{ listStyle: "none" }}><Icon name="download" size={18} />Download</summary>
+              <summary className="btn ghost" style={{ listStyle: "none" }}><Icon name="download" size={18} />Export</summary>
               <div className="menu" style={{ top: 52 }}>
-                {urls[`dl:${eDel.id}`] && <a href={urls[`dl:${eDel.id}`]}>Full episode <span className="dim mono" style={{ marginLeft: "auto", fontSize: 12 }}>{size(eDel.bytes)}</span></a>}
-                {zip && urls[`dl:${zip.id}`] && <a href={urls[`dl:${zip.id}`]}>All clips (.zip)</a>}
+                {urls[`dl:${eDel.id}`] && <a href={urls[`dl:${eDel.id}`]}>Full episode (.mp4) <span className="dim mono" style={{ marginLeft: "auto", fontSize: 12 }}>{size(eDel.bytes)}</span></a>}
+                {zip && urls[`dl:${zip.id}`] && <a href={urls[`dl:${zip.id}`]}>All clips + viral clips (.zip)</a>}
                 {trailer && urls[`dl:${trailer.id}`] && <a href={urls[`dl:${trailer.id}`]}>Trailer</a>}
                 {sDel && urls[`dl:${sDel.id}`] && <a href={urls[`dl:${sDel.id}`]}>Captions (.srt)</a>}
                 {tDel && urls[`dl:${tDel.id}`] && <a href={urls[`dl:${tDel.id}`]}>Transcript</a>}
+                {outputs.some((g) => g.kind === "part") && <a href="#" onClick={(e) => { e.preventDefault(); setTab2("settings"); setTimeout(() => document.getElementById("parts")?.scrollIntoView({ behavior: "smooth" }), 50); }}>Full-quality parts (for your editor)</a>}
               </div>
             </details>
+            <Link className="btn ghost" href={`/projects/${p.id}/edit`}><Icon name="scissors" size={18} />Edit video</Link>
             <Link className="btn" href={`/projects/${p.id}/review`}>{p.review_status === "approved" ? "Review notes" : "Review & approve"}</Link>
           </div>
         )}
@@ -892,7 +894,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         </button>
       </div>
         {outputs.some((g) => g.kind === "part") && (
-          <div className="card">
+          <div className="card" id="parts">
             <strong>Full-quality parts</strong>
             <span className="dim" style={{ fontSize: 13, marginLeft: 8 }}>the episode in ~5-minute pieces with uncompressed sound, for your own editor</span>
             <table><tbody>

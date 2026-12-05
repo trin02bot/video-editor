@@ -276,3 +276,22 @@ details.dl-menu > summary { list-style: none; } details.dl-menu > summary::-webk
 .post{display:grid;grid-template-columns:auto 1fr auto auto;gap:12px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:12px}
 .post .stats{font-size:13px;color:var(--muted,#aab)}
 @media (max-width:700px){.post{grid-template-columns:1fr}}
+/* Select / Cut tools */
+.cap-content{user-select:none;cursor:grab}
+.cap-content.panning{cursor:grabbing}
+.cap-content.blade,.cap-content.blade .cap-seg{cursor:crosshair}
+.cap-blade{position:absolute;top:22px;bottom:0;width:2px;margin-left:-1px;background:#FF5A6E;z-index:5;pointer-events:none;box-shadow:0 0 6px rgba(255,90,110,.8)}
+.cap-blade span{position:absolute;top:-20px;left:50%;transform:translateX(-50%);background:#FF5A6E;color:#fff;font:600 11px/1 ui-monospace,monospace;padding:3px 5px;border-radius:4px;white-space:nowrap}
+.cap-trim{position:absolute;top:0;bottom:0;width:14px;z-index:4;cursor:ew-resize;touch-action:none;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.14)}
+.cap-trim.L{border-radius:8px 0 0 8px}
+.cap-trim.R{border-radius:0 8px 8px 0}
+.cap-trim i{width:3px;height:40%;border-radius:2px;background:#fff;opacity:.85}
+.cap-trim:hover,.cap-trim.on{background:#FFD166}
+.cap-trim:hover i,.cap-trim.on i{background:#111}
+.cap-trimzone{position:absolute;top:0;bottom:0;z-index:3;pointer-events:none;display:flex;align-items:center;justify-content:center;border-radius:6px}
+.cap-trimzone.cut{background:repeating-linear-gradient(135deg,rgba(255,90,110,.55) 0 6px,rgba(20,10,14,.75) 6px 12px)}
+.cap-trimzone.back{background:rgba(59,139,255,.5)}
+.cap-trimzone span{font:600 11px/1 var(--f-body,inherit);background:rgba(0,0,0,.6);color:#fff;padding:3px 6px;border-radius:4px;white-space:nowrap}
+.cap-modes{display:inline-flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:12px;margin-right:6px}
+.cap-modes button{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:0;padding:6px 12px;background:transparent;border:0;color:var(--text);font-size:12px}
+.cap-modes button.on{background:#3B8BFF;color:#fff;border-radius:9px}

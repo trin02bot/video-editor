@@ -63,6 +63,11 @@ def transcript_lines(proj: Project, segs, path, rate: int = 10) -> str:
     return "\n".join(out)
 
 
+def _history(proj: Project) -> str:
+    h = getattr(proj, "performance", "") or ""
+    return f"{h}\nUse this to favor the kinds of moments and hooks that performed, without copying them.\n" if h else ""
+
+
 def _str(desc): return {"type": "string", "description": desc}
 def _num(desc): return {"type": "number", "description": desc}
 
@@ -88,7 +93,7 @@ def pick_shorts(proj: Project, lines: str, n: int, max_s: float, avoid: list[tup
               f"Emma Grede): the first sentence must hook on its own with no setup, a story or quotable line the viewer wants "
               f"to share, and the headline is a short hook a viewer would stop scrolling for (max 7 words, no clickbait "
               f"lies, no emojis, no hashtags). Never use these ranges (removed from the episode): {avoid}.\n"
-              f"Transcript with timestamps in seconds:\n{lines}")
+              f"{_history(proj)}Transcript with timestamps in seconds:\n{lines}")
     r = _ask(proj, prompt, schema)
     return r["clips"] if r else None
 
@@ -132,7 +137,7 @@ def pick_viral(proj: Project, lines: str, n: int, max_s: float, avoid: list[tupl
               f"conversation (for example, prices or 'Day N' only if they are really discussed). Each clip is ONE continuous "
               f"stretch, 20-{int(max_s)} seconds, starting on the line that pays off the hook and ending on a complete thought. "
               f"Write the hook in plain, punchy words a viewer would stop scrolling for; no lies, no emojis, no hashtags. "
-              f"No overlaps with each other or with these ranges: {avoid}.\nTranscript with timestamps in seconds:\n{lines}")
+              f"No overlaps with each other or with these ranges: {avoid}.\n{_history(proj)}Transcript with timestamps in seconds:\n{lines}")
     r = _ask(proj, prompt, schema)
     return r["clips"] if r else None
 

@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/useAuth";
+import { ConnectedAccounts } from "@/components/Publishing";
 import Icon from "@/components/Icon";
 import { loadAccount, price, type Account } from "@/lib/account";
 import { APP_NAME, SUPPORT_EMAIL } from "@/lib/brand";
@@ -74,6 +75,9 @@ export default function AccountPage() {
           </div>
         </form>
       </div>
+
+      <h2>Publishing</h2>
+      <ConnectedAccounts orgId={a.org.id} />
 
       <h2>Plans</h2>
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>

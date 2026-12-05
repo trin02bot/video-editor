@@ -27,7 +27,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
     document.addEventListener("click", close); return () => document.removeEventListener("click", close);
   }, []);
   useEffect(() => setOpen(false), [path]);
-  if (path === "/login" || path === "/reset") return <div className="shell">{children}</div>;
+  if (path === "/login" || path === "/reset" || path.startsWith("/r/")) return <div className="shell">{children}</div>;
   const initials = (name || email || "?").split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
   const nav = [
     { href: "/", label: "Shows", on: path === "/" || (path.startsWith("/projects/") && path !== "/projects/new") },

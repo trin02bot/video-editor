@@ -298,6 +298,12 @@ def handle(job):
         except fetch.LinkError as e:
             update("jobs", job["id"], status="failed", error=f"Footage link problem: {e}", finished_at="now()")
             update("projects", job["project_id"], status="failed"); return
+    if job["kind"] in ("full", "redo"):               # what worked before for this show steers the clip picker
+        try:
+            from . import social
+            proj.performance = social.performance(select("projects", id=job["project_id"])[0]["org_id"])
+        except Exception as e:
+            print("performance history skipped:", e, flush=True)
     if job["kind"] == "preview":                       # previews work in their own folder: report from there
         proj.limit = (float(params["start"]), float(params["end"]))
         proj.work_dir = proj.work_dir / f"preview_{int(proj.limit[0])}_{int(proj.limit[1])}"; proj.work_dir.mkdir(parents=True, exist_ok=True)

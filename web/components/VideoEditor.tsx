@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Icon from "@/components/Icon";
 import type { Person, Removal } from "@/lib/types";
 
-export type Tag = { start: number; dur: number; who: string; name: string; title: string };
+export type Tag = { start: number; dur: number; who: string; name: string; title: string; x?: number; y?: number };
+import TagMock from "@/components/TagMock";
 
 type Keep = [number, number][];
 
@@ -32,10 +33,22 @@ function toFinal(m: number, keep: Keep, fps: number) {
   return null;
 }
 
-export default function VideoEditor({ src, keep, fps, removals, onChange, disabled, note, tags, people, onTags, manual, onResetTags }: {
+export default function VideoEditor({ src, keep, fps, removals, onChange, disabled, note, tags, people, onTags, manual, onResetTags, tagStyle, onExportPart }: {
   src: string; keep: Keep; fps: number; removals: Removal[]; onChange: (r: Removal[]) => void; disabled?: boolean; note?: string;
   tags: Tag[]; people: Person[]; onTags: (t: Tag[]) => void; manual: boolean; onResetTags: () => void;
+  tagStyle?: { name_color?: string; accent?: string; sub_color?: string; box?: string; box_opacity?: number };
+  onExportPart?: (start: number, end: number) => void;
 }) {
+  // placing a name tag by dragging it on the video
+  const [placing, setPlacing] = useState<number | null>(null);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const frameBox = useRef<HTMLDivElement>(null);
+  const [fw, setFw] = useState(960);
+  useEffect(() => {
+    const el = frameBox.current; if (!el) return;
+    const ro = new ResizeObserver(() => setFw(el.clientWidth)); ro.observe(el); return () => ro.disconnect();
+  }, []);
+  const dragTag = useRef<{ dx: number; dy: number } | null>(null);
   const [addWho, setAddWho] = useState(people[0]?.slug ?? "");
   const [draft, setDraft] = useState<Record<string, string>>({});
   const tagRows = useMemo(() => tags.map((g, i) => ({ g, i, f: toFinal(g.start, keep, fps) }))
@@ -97,7 +110,35 @@ export default function VideoEditor({ src, keep, fps, removals, onChange, disabl
 
   return (
     <div ref={box} tabIndex={0} onKeyDown={onKey} style={{ outline: "none" }}>
-      <video ref={v} className="thumb" controls playsInline preload="metadata" src={src} style={{ background: "#000" }} />
+      <div ref={frameBox} style={{ position: "relative" }}>
+        <video ref={v} className="thumb" controls={placing == null} playsInline preload="metadata" src={src} style={{ background: "#000", aspectRatio: "16 / 9" }} />
+        {placing != null && pos && tags[placing] && (
+          <div style={{ position: "absolute", inset: 0, cursor: "move", touchAction: "none" }}
+            onPointerMove={(e) => {
+              if (!dragTag.current) return;
+              const r = frameBox.current!.getBoundingClientRect();
+              setPos({ x: Math.min(0.97, Math.max(0, (e.clientX - r.left - dragTag.current.dx) / r.width)), y: Math.min(0.95, Math.max(0, (e.clientY - r.top - dragTag.current.dy) / r.height)) });
+            }}
+            onPointerUp={() => { dragTag.current = null; }}>
+            <div style={{ position: "absolute", left: `${pos.x * 100}%`, top: `${pos.y * 100}%`, outline: "2px dashed #FFD166", outlineOffset: 3, borderRadius: 4 }}
+              onPointerDown={(e) => {
+                (e.currentTarget.parentElement as HTMLDivElement).setPointerCapture(e.pointerId);
+                const r = e.currentTarget.getBoundingClientRect(); dragTag.current = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+              }}>
+              <TagMock name={tags[placing].name} sub={tags[placing].title} st={tagStyle ?? {}} frameW={fw} />
+            </div>
+          </div>
+        )}
+      </div>
+      {placing != null && (
+        <div className="banner" style={{ borderColor: "rgba(255,209,102,.5)" }}>
+          <div><div className="t">Drag the name tag to where you want it</div><div className="muted" style={{ fontSize: 14 }}>It appears at exactly this spot in the episode.</div></div>
+          <span className="row" style={{ gap: 8 }}>
+            <button className="ghost" onClick={() => { setPlacing(null); setPos(null); }}>Cancel</button>
+            <button onClick={() => { editTag(placing, { x: +pos!.x.toFixed(4), y: +pos!.y.toFixed(4) }); setPlacing(null); setPos(null); }}>Save position</button>
+          </span>
+        </div>
+      )}
       {/* the whole episode, and a zoomed strip (1 minute) around the playhead or the selection for exact cuts */}
       <div style={{ marginTop: 12 }}>
         <Track label="Whole episode" v0={0} v1={dur || 1} t={t} inn={inn} out={out} marks={marks}
@@ -130,6 +171,8 @@ export default function VideoEditor({ src, keep, fps, removals, onChange, disabl
           cut();
         }} style={valid && b! - a! > 120 ? { background: "var(--bad, #ff4d4d)" } : undefined}>
           <Icon name="scissors" size={16} />{valid ? `Cut ${fmt(b! - a!)}${b! - a! > 120 ? " (long!)" : ""}` : "Cut selection"}</button>
+        {onExportPart && <button className="ghost" disabled={!valid} onClick={() => onExportPart(+a!.toFixed(3), +b!.toFixed(3))}
+          title="Download just the selected part as its own video"><Icon name="download" size={16} />Export this part</button>}
         {(inn != null || out != null) && <button className="ghost" onClick={() => { setIn(null); setOut(null); }}>Clear</button>}
       </div>
       <p className="dim" style={{ fontSize: 13, margin: "10px 0 0" }}>
@@ -175,6 +218,11 @@ export default function VideoEditor({ src, keep, fps, removals, onChange, disabl
                 onChange={(e) => editTag(i, { dur: Math.max(1.5, +e.target.value || 5.5) })} disabled={disabled} /><span className="dim" style={{ fontSize: 13 }}>s</span>
             </label>
             <button className="ghost" disabled={disabled} onClick={() => editTag(i, { start: +toMaster(t, keep, fps).toFixed(3) })}>Move to {fmt(t)}</button>
+            <button className="ghost" disabled={disabled} onClick={() => {
+              seek(f! + 1); v.current?.pause(); setPlacing(i); setPos({ x: g.x ?? 0.047, y: g.y ?? 0.75 });
+              frameBox.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+            }}>{g.x != null ? "Change position" : "Place on video"}</button>
+            {g.x != null && <button className="quiet" disabled={disabled} onClick={() => editTag(i, { x: undefined, y: undefined })} title="Back to automatic placement">Auto spot</button>}
             <button className="ghost" disabled={disabled} onClick={() => onTags(tags.filter((_, j) => j !== i))} aria-label="Delete name tag"><Icon name="trash" size={16} /></button>
           </div>
         ))}

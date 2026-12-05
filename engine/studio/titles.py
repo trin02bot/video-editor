@@ -118,14 +118,17 @@ def plan(proj: Project, tw: list, keep, total: float) -> list[dict]:
         if out and a < out[-1]["b"]:                      # overlapping tags: the later one waits its turn
             a = out[-1]["b"] + 0.2
         if b - a >= 1.0:
-            out.append({"a": a, "b": b, "who": who, "name": name, "sub": str(sub or "").strip()})
+            w = {"a": a, "b": b, "who": who, "name": name, "sub": str(sub or "").strip()}
+            if t.get("x") is not None and t.get("y") is not None:      # placed by hand: top-left corner, as fractions of the frame
+                w["fx"], w["fy"] = float(t["x"]), float(t["y"])
+            out.append(w)
     return out
 
 
 def describe(tags: list[dict], keep) -> list[dict]:
     """Tags as the app edits them: master-time start, duration, person, name, title."""
     return [{"start": round(to_master(t["a"], keep), 3), "dur": round(t["b"] - t["a"], 2), "who": t["who"],
-             "name": t["name"], "title": t["sub"]} for t in tags]
+             "name": t["name"], "title": t["sub"], **({"x": t["fx"], "y": t["fy"]} if "fx" in t else {})} for t in tags]
 
 
 def _anchor(proj: Project, fc, seg: dict, who: str) -> float | None:
@@ -165,7 +168,12 @@ def attach(proj: Project, edl_tl: list[dict], wins: list[dict], out_w: int, out_
         starts.append(t); t += (s["k1"] - s["k0"]) / FPS
     order = proj.master.order or [p.id for p in proj.people]
     for w in wins:                                       # one position per tag, from the shot where it appears
-        pw = Image.open(pngs[(w["name"], w["sub"])]).width
+        pw, ph = Image.open(pngs[(w["name"], w["sub"])]).size
+        fx, fy = (w["fx"], w["fy"]) if "fx" in w else (st.get("x"), st.get("y")) if st["position"] == "custom" else (None, None)
+        if fx is not None and fy is not None:            # wherever the user put it
+            w["x"] = int(min(max(0, float(fx) * out_w), out_w - pw)); w["y"] = int(min(max(0, float(fy) * out_h), out_h - ph))
+            continue
+        w["y"] = y
         i = max(0, next((j for j, s0 in enumerate(starts) if s0 > w["a"]), len(starts)) - 1)
         f = _anchor(proj, fc, edl_tl[i], w["who"]) if st["position"] == "auto" else None
         if f is not None:
@@ -180,7 +188,7 @@ def attach(proj: Project, edl_tl: list[dict], wins: list[dict], out_w: int, out_
         d = dict(s); n = (s["k1"] - s["k0"]) / FPS
         for w in wins:
             if w["a"] < t + n and w["b"] > t:
-                d["tag"] = {"png": pngs[(w["name"], w["sub"])], "a": round(w["a"] - t, 3), "b": round(w["b"] - t, 3), "x": w["x"], "y": y}
+                d["tag"] = {"png": pngs[(w["name"], w["sub"])], "a": round(w["a"] - t, 3), "b": round(w["b"] - t, 3), "x": w["x"], "y": w["y"]}
                 break
         out.append(d); t += n
     log(f"titles: {len(wins)} name tags ({', '.join(w['name'] for w in wins)})")

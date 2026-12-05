@@ -22,11 +22,12 @@ export default function EditPage({ params }: { params: { id: string } }) {
   const [src, setSrc] = useState("");
   const [words, setWords] = useState<Word[] | null>(null);
   const [tl, setTl] = useState<{ keep: [number, number][]; fps: number; job: string; tags: Tag[] } | null>(null);
-  const [kit, setKit] = useState<{ accent: string; show_name: string } | null>(null);
+  const [kit, setKit] = useState<{ accent: string; show_name: string; lower_thirds?: LTStyle | null } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState("");
   const epId = useRef<string | null>(null);
   const [exportUrl, setExportUrl] = useState("");
+  const [parts, setParts] = useState<(Deliverable & { url?: string })[]>([]);
 
   async function load() {
     const [a, b, c, d, e, t] = await Promise.all([
@@ -45,10 +46,16 @@ export default function EditPage({ params }: { params: { id: string } }) {
       const [s, x] = await Promise.all([b.createSignedUrl(ep.storage_path, 6 * 3600), b.createSignedUrl(ep.storage_path, 6 * 3600, { download: true })]);
       setSrc(s.data?.signedUrl ?? ""); setExportUrl(x.data?.signedUrl ?? "");
     }
+    const ex = await supabase.from("deliverables").select("*").eq("project_id", params.id).eq("kind", "excerpt").order("created_at", { ascending: false }).limit(20);
+    const exs = (ex.data ?? []) as Deliverable[];
+    if (exs.length) {
+      const sg = await supabase.storage.from("deliverables").createSignedUrls(exs.map((d) => d.storage_path), 6 * 3600, { download: true });
+      setParts(exs.map((d, i) => ({ ...d, url: sg.data?.[i]?.signedUrl ?? undefined })));
+    } else setParts([]);
     setWords((t.data?.words as Word[] | undefined) ?? null);
     setTl(t.data?.keep ? { keep: t.data.keep as [number, number][], fps: t.data.keep_fps ?? 30, job: t.data.keep_job, tags: (t.data.tags as Tag[] | null) ?? [] } : null);
     if (a.data?.brand_kit_id && !kit) {
-      const k = await supabase.from("brand_kits").select("accent, show_name").eq("id", a.data.brand_kit_id).maybeSingle(); setKit(k.data);
+      const k = await supabase.from("brand_kits").select("accent, show_name, lower_thirds").eq("id", a.data.brand_kit_id).maybeSingle(); setKit(k.data);
     }
   }
   useEffect(() => {
@@ -59,6 +66,7 @@ export default function EditPage({ params }: { params: { id: string } }) {
         // progress ticks only refresh the job list; the transcript and video reload when a new episode arrives
         const d = await supabase.from("jobs").select("*").eq("project_id", params.id).order("created_at", { ascending: false }).limit(5);
         setJobs(d.data ?? []);
+        if ((d.data ?? []).some((j) => j.kind === "excerpt" && j.status === "done")) load();
       })
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "deliverables", filter: `project_id=eq.${params.id}` }, load)
       .subscribe();
@@ -68,8 +76,8 @@ export default function EditPage({ params }: { params: { id: string } }) {
 
   if (!p) return <p className="muted">Loading…</p>;
   const gone = !!p.footage_deleted_at;
-  const working = jobs.some((j) => j.status === "queued" || j.status === "running");
-  const job = jobs.find((j) => j.status === "running") ?? jobs.find((j) => j.status === "queued");
+  const working = jobs.some((j) => j.kind !== "excerpt" && (j.status === "queued" || j.status === "running"));   // exporting a part never blocks editing
+  const job = jobs.find((j) => j.kind !== "excerpt" && j.status === "running") ?? jobs.find((j) => j.kind !== "excerpt" && j.status === "queued");
   const video = cams.filter((c) => (c.kind ?? "video") === "video");
   const mapped = video.length > 0 && video.every((c) => c.person_order.length > 0);
   const lt = (p.outputs?.lower_thirds ?? {}) as { manual?: boolean; tags?: Tag[] } & Record<string, unknown>;
@@ -79,6 +87,12 @@ export default function EditPage({ params }: { params: { id: string } }) {
     setP({ ...p!, ...patch }); setDirty(true);
     await supabase.from("projects").update(patch).eq("id", p!.id);
     setSaved("Saved"); setTimeout(() => setSaved(""), 1500);
+  }
+  async function exportPart(start: number, end: number) {
+    const fmt = (x: number) => `${Math.floor(x / 60)}m${String(Math.floor(x % 60)).padStart(2, "0")}s`;
+    const { error } = await supabase.from("jobs").insert({ project_id: p!.id, kind: "excerpt", params: { start, end, title: `${p!.name} ${fmt(start)}-${fmt(end)}` } });
+    setSaved(error ? "That export didn't start. Try again." : "Exporting that part… it shows up below in a minute or two.");
+    setTimeout(() => setSaved(""), 6000); load();
   }
   async function apply() {
     if (working) return;
@@ -121,6 +135,8 @@ export default function EditPage({ params }: { params: { id: string } }) {
           <VideoEditor src={src} keep={tl!.keep} fps={tl!.fps} removals={p.removals} disabled={gone}
             onChange={(r) => saveProject({ removals: r })}
             note="Cuts are made on the original recordings, so the sound and picture stay in sync."
+            onExportPart={exportPart}
+            tagStyle={{ accent: kit?.accent, ...(kit?.lower_thirds ?? {}), ...(lt as LTStyle) }}
             people={people} manual={!!lt.manual} tags={lt.manual ? (lt.tags ?? []) : tl!.tags}
             onTags={(tags) => saveProject({ outputs: { ...p.outputs, lower_thirds: { ...lt, manual: true, tags } } })}
             onResetTags={() => { const { manual: _m, tags: _t, ...rest } = lt; saveProject({ outputs: { ...p.outputs, lower_thirds: rest } }); }} />
@@ -132,6 +148,22 @@ export default function EditPage({ params }: { params: { id: string } }) {
           </p>
         )}
       </div>
+
+      {(parts.length > 0 || jobs.some((j) => j.kind === "excerpt" && (j.status === "queued" || j.status === "running"))) && (<>
+        <h2>Exported <em>parts.</em></h2>
+        <div className="card">
+          {jobs.filter((j) => j.kind === "excerpt" && (j.status === "queued" || j.status === "running")).map((j) => (
+            <div key={j.id} className="row" style={{ justifyContent: "space-between", padding: "8px 0" }}><span className="muted">{String((j.params as Record<string, unknown>)?.title ?? "Part")}</span><span className="pill-status editing">Exporting</span></div>
+          ))}
+          {jobs.filter((j) => j.kind === "excerpt" && j.status === "failed").slice(0, 1).map((j) => <p key={j.id} className="bad" style={{ margin: "6px 0" }}>{j.error}</p>)}
+          {parts.map((d) => (
+            <div key={d.id} className="row" style={{ justifyContent: "space-between", padding: "8px 0", borderTop: "1px solid var(--line)" }}>
+              <span>{d.title.replace(/_/g, " ")} <span className="dim mono" style={{ fontSize: 12 }}>{d.bytes ? `${(d.bytes / 1e6).toFixed(0)} MB` : ""}</span></span>
+              {d.url && <a className="btn ghost" href={d.url}><Icon name="download" size={16} />Download</a>}
+            </div>
+          ))}
+        </div>
+      </>)}
 
       <h2>Name tag <em>style.</em></h2>
       <div className="card">

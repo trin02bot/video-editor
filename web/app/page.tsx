@@ -44,7 +44,7 @@ export default function Shows() {
       }
       setKits((ks ?? []) as Kit[]);
       setEps(list.map((p) => {
-        const mine = jobs.filter((j) => j.project_id === p.id && !(j.error ?? "").startsWith("Skipped:") && j.kind !== "audio_check");
+        const mine = jobs.filter((j) => j.project_id === p.id && !(j.error ?? "").startsWith("Skipped:") && j.kind !== "audio_check" && j.kind !== "excerpt");
         const job = mine.find((j) => j.status === "running") ?? mine.find((j) => j.status === "queued") ?? mine[0];
         const pd = (dels ?? []).filter((d) => d.project_id === p.id);
         const lastEp = pd.find((d) => d.kind === "episode");

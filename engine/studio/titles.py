@@ -128,7 +128,8 @@ def plan(proj: Project, tw: list, keep, total: float) -> list[dict]:
 def describe(tags: list[dict], keep) -> list[dict]:
     """Tags as the app edits them: master-time start, duration, person, name, title."""
     return [{"start": round(to_master(t["a"], keep), 3), "dur": round(t["b"] - t["a"], 2), "who": t["who"],
-             "name": t["name"], "title": t["sub"], **({"x": t["fx"], "y": t["fy"]} if "fx" in t else {})} for t in tags]
+             "name": t["name"], "title": t["sub"], **({"x": t["fx"], "y": t["fy"]} if "fx" in t else {}),
+             **({"px": round(t["x"] / t["W"], 4), "py": round(t["y"] / t["H"], 4)} if "W" in t else {})} for t in tags]
 
 
 def _anchor(proj: Project, fc, seg: dict, who: str) -> float | None:
@@ -169,6 +170,7 @@ def attach(proj: Project, edl_tl: list[dict], wins: list[dict], out_w: int, out_
     order = proj.master.order or [p.id for p in proj.people]
     for w in wins:                                       # one position per tag, from the shot where it appears
         pw, ph = Image.open(pngs[(w["name"], w["sub"])]).size
+        w["W"], w["H"] = out_w, out_h                    # so describe() can tell the app where it landed
         fx, fy = (w["fx"], w["fy"]) if "fx" in w else (st.get("x"), st.get("y")) if st["position"] == "custom" else (None, None)
         if fx is not None and fy is not None:            # wherever the user put it
             w["x"] = int(min(max(0, float(fx) * out_w), out_w - pw)); w["y"] = int(min(max(0, float(fy) * out_h), out_h - ph))

@@ -160,6 +160,11 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     if want("episode") and proj.outputs.full_episode:
         S.stage("episode")
         edl_r = titles.attach(proj, edl_tl, tags, W, Hh, S.log, fc)
+        if proj.limit is None and tags:               # republish with where each tag landed, so the app can drag it from there
+            tf = proj.work_dir / "timeline.json"
+            if tf.exists():
+                d = json.loads(tf.read_text()); d["tags"] = titles.describe(tags, keep)
+                tf.write_text(json.dumps(d)); S.output("timeline", str(tf))
         files = render.render_segments(proj, sy, gains, edl_r, ep_dir / "seg", W, Hh,
                                        progress=lambda p: (S.d.update(progress=(STAGES.index("episode") + p) / len(STAGES)), S.save()))
         video = render.concat(files, ep_dir / "video.mp4")

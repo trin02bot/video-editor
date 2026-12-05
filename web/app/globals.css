@@ -193,6 +193,7 @@ details.dl-menu > summary { list-style: none; } details.dl-menu > summary::-webk
 /* ---------- CapCut-style editor ---------- */
 .cap { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
 .cap-preview { position: relative; background: #000; max-height: 62vh; display: flex; justify-content: center; cursor: pointer; }
+.cap-frame { position: relative; max-width: 100%; line-height: 0; }
 .cap-preview video { max-height: 62vh; width: auto !important; max-width: 100%; }
 .cap-flag { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: rgba(255, 90, 110, .9); color: #fff; font-weight: 600; font-size: 13px; padding: 4px 12px; border-radius: 999px; }
 .cap-bar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--line); flex-wrap: wrap; }
@@ -226,3 +227,14 @@ details.dl-menu > summary { list-style: none; } details.dl-menu > summary::-webk
 .cap-tools .what { font-weight: 600; margin-right: 8px; white-space: nowrap; }
 .cap-tools input { min-height: 40px; }
 @media (max-width: 900px) { .cap-tools .hint { display: none; } .cap-tools .tool { min-width: 64px; } }
+
+/* drag handles in the editor */
+.cap-handle{position:absolute;top:-4px;bottom:-4px;width:18px;z-index:3;cursor:ew-resize;touch-action:none;display:flex;justify-content:center}
+.cap-handle i{width:4px;border-radius:3px;background:rgba(255,255,255,.55);box-shadow:0 0 0 1px rgba(0,0,0,.4)}
+.cap-handle:hover i,.cap-handle.on i{background:#FFD166;width:6px}
+.cap-edge-time{position:absolute;top:-22px;transform:translateX(-50%);background:#FFD166;color:#111;font:600 11px/1 ui-monospace,monospace;padding:3px 5px;border-radius:4px;z-index:4;pointer-events:none}
+.cap-tag{user-select:none}
+.cap-tag .grip{position:absolute;right:0;top:0;bottom:0;width:10px;cursor:ew-resize;border-left:2px solid rgba(0,0,0,.25);touch-action:none}
+.cap-tagpos{z-index:2;border-radius:4px;outline:1px dashed rgba(255,255,255,0);outline-offset:3px;transition:outline-color .15s}
+.cap-preview:hover .cap-tagpos{outline-color:rgba(255,209,102,.7)}
+.cap-tagpos.on{outline:2px dashed #FFD166}

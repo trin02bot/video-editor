@@ -43,8 +43,10 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
   const [sel, setSel] = useState<Sel>(null);
   const [history, setHistory] = useState<{ removals: Removal[]; tags: Tag[]; splits: number[] }[]>([]);
   const [editTag, setEditTag] = useState<{ name: string; title: string; dur: number } | null>(null);
-  const [placing, setPlacing] = useState<{ x: number; y: number } | null>(null);
-  const dragTagPos = useRef<{ dx: number; dy: number } | null>(null);
+  const [tagPos, setTagPos] = useState<{ i: number; x: number; y: number } | null>(null);      // tag being dragged on the video
+  const dragTagPos = useRef<{ dx: number; dy: number; moved: boolean } | null>(null);
+  const [tagDrag, setTagDrag] = useState<{ i: number; mode: "move" | "dur"; x0: number; f0: number; d0: number; f: number; d: number } | null>(null);
+  const [bDrag, setBDrag] = useState<{ orig: number; cur: number; lo: number; hi: number; x0: number } | null>(null);
   const userScroll = useRef(false);
 
   // splits are only a working aid: remembered in this browser
@@ -57,8 +59,14 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
   }, []);
 
   // removed parts on this video's own clock
-  const removed = useMemo(() => removals.map((r, i) => ({ i, a: r.start != null ? toFinal(r.start, keep, fps) : null, b: r.end != null ? toFinal(r.end, keep, fps) : null }))
+  const removed0 = useMemo(() => removals.map((r, i) => ({ i, a: r.start != null ? toFinal(r.start, keep, fps) : null, b: r.end != null ? toFinal(r.end, keep, fps) : null }))
     .filter((x) => x.a != null && x.b != null && x.b! > x.a!) as { i: number; a: number; b: number }[], [removals, keep, fps]);
+  const near = (x: number, y: number) => Math.abs(x - y) < 0.02;
+  const eff = (x: number) => (bDrag && near(x, bDrag.orig) ? bDrag.cur : x);
+  const removed = useMemo(() => removed0.map((r) => ({ ...r, a: eff(r.a), b: eff(r.b) })).filter((r) => r.b > r.a), // eslint-disable-next-line react-hooks/exhaustive-deps
+    [removed0, bDrag]);
+  const splitsEff = useMemo(() => splits.map(eff), // eslint-disable-next-line react-hooks/exhaustive-deps
+    [splits, bDrag]);
   const tagRows = useMemo(() => tags.map((g, i) => ({ g, i, f: toFinal(g.start, keep, fps) })).filter((x) => x.f != null) as { g: Tag; i: number; f: number }[], [tags, keep, fps]);
 
   // playback: follow the playhead, skip removed parts
@@ -95,10 +103,52 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
   const undo = () => { const last = history[history.length - 1]; if (!last) return; setHistory(history.slice(0, -1)); onRemovals(last.removals); onTags(last.tags); setSplits(last.splits); setSel(null); };
 
   // segments of the video track = between splits (and edges of removed parts)
-  const bounds = useMemo(() => [...new Set([0, ...splits, ...removed.flatMap((r) => [r.a, r.b]), dur].map((x) => +x.toFixed(2)))].map((x) => Math.min(x, dur)).filter((x) => x >= 0).sort((a, b) => a - b), [splits, removed, dur]);
+  const bounds = useMemo(() => [...new Set([0, ...splitsEff, ...removed.flatMap((r) => [r.a, r.b]), dur].map((x) => +x.toFixed(2)))].map((x) => Math.min(x, dur)).filter((x) => x >= 0).sort((a, b) => a - b), [splitsEff, removed, dur]);
   const segs = bounds.slice(0, -1).map((a, i) => ({ a, b: bounds[i + 1] })).filter((s) => s.b - s.a > 0.05);
   const isRemoved = (a: number, b: number) => removed.some((r) => a >= r.a - 0.05 && b <= r.b + 0.05);
   const segAt = segs.find((s) => t >= s.a && t < s.b);
+
+  // drag a part's edge (a split or the edge of a deleted part) to trim it
+  function startEdge(e: React.PointerEvent, x: number) {
+    e.stopPropagation(); e.preventDefault(); v.current?.pause();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    const i = bounds.findIndex((b) => near(b, x));
+    setBDrag({ orig: x, cur: x, lo: (bounds[i - 1] ?? 0) + 0.2, hi: (bounds[i + 1] ?? dur) - 0.2, x0: e.clientX });
+  }
+  function moveEdge(e: React.PointerEvent) {
+    if (!bDrag) return;
+    const cur = +Math.min(bDrag.hi, Math.max(bDrag.lo, bDrag.orig + (e.clientX - bDrag.x0) / pps)).toFixed(2);
+    setBDrag({ ...bDrag, cur }); if (v.current) { v.current.currentTime = cur; setT(cur); }
+  }
+  function endEdge() {
+    if (!bDrag) return; const { orig, cur } = bDrag; setBDrag(null);
+    if (near(orig, cur)) return;
+    remember();
+    if (splits.some((x) => near(x, orig))) setSplits(splits.map((x) => (near(x, orig) ? cur : x)));
+    const m = +toMaster(cur, keep, fps).toFixed(3); let hit = false;
+    const next = removals.map((r, i) => { const q = removed0.find((z) => z.i === i); if (!q) return r;
+      if (near(q.a, orig)) { hit = true; return { ...r, start: m }; } if (near(q.b, orig)) { hit = true; return { ...r, end: m }; } return r; });
+    if (hit) onRemovals(next);
+    setSel(null); seek(cur);
+  }
+  // drag a name tag along the timeline (or stretch its end)
+  function startTagDrag(e: React.PointerEvent, i: number, f: number, d: number, mode: "move" | "dur") {
+    e.stopPropagation(); v.current?.pause(); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    setTagDrag({ i, mode, x0: e.clientX, f0: f, d0: d, f, d });
+  }
+  function moveTagDrag(e: React.PointerEvent) {
+    if (!tagDrag) return; const dx = (e.clientX - tagDrag.x0) / pps;
+    if (tagDrag.mode === "move") { const f = Math.min(Math.max(0, dur - tagDrag.d0), Math.max(0, tagDrag.f0 + dx)); setTagDrag({ ...tagDrag, f }); seek(f + 0.3); }
+    else setTagDrag({ ...tagDrag, d: Math.min(30, Math.max(1.5, tagDrag.d0 + dx)) });
+  }
+  function endTagDrag(e: React.PointerEvent) {
+    if (!tagDrag) return; const g = tagDrag; setTagDrag(null);
+    const moved = Math.abs(e.clientX - g.x0) > 4;
+    if (!moved) { const x = tagRows.find((r) => r.i === g.i); if (x) { setSel({ kind: "tag", i: g.i }); setEditTag({ name: x.g.name, title: x.g.title, dur: x.g.dur }); seek(x.f + 0.5); } return; }
+    if (g.mode === "move") patchTag(g.i, { start: +toMaster(g.f, keep, fps).toFixed(3) });
+    else { patchTag(g.i, { dur: +g.d.toFixed(1) }); if (editTag && sel?.kind === "tag" && sel.i === g.i) setEditTag({ ...editTag, dur: +g.d.toFixed(1) }); }
+    setSel({ kind: "tag", i: g.i });
+  }
 
   function split() {
     if (bounds.some((x) => Math.abs(x - t) < 0.1)) return;
@@ -132,40 +182,51 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
   const selSeg = sel?.kind === "seg" ? sel : null;
   const selTag = sel?.kind === "tag" ? tagRows.find((x) => x.i === sel.i) : null;
   const tagShown = tagRows.find((x) => t >= x.f && t < x.f + x.g.dur);
+  // where a tag sits on the frame: the user's spot, else where the engine put it, else its usual side
+  const order = people.map((p) => p.slug);
+  const spot = (g: Tag) => g.x != null && g.y != null ? { x: g.x, y: g.y, custom: true }
+    : g.px != null && g.py != null ? { x: g.px, y: g.py, custom: false }
+    : { x: order.indexOf(g.who) >= order.length / 2 ? 0.7 : 0.065, y: 0.824, custom: false };
+  function startTagPos(e: React.PointerEvent, i: number, x: number, y: number) {
+    e.stopPropagation(); v.current?.pause(); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    const r = e.currentTarget.getBoundingClientRect(); dragTagPos.current = { dx: e.clientX - r.left, dy: e.clientY - r.top, moved: false };
+    setTagPos({ i, x, y });
+  }
+  function moveTagPos(e: React.PointerEvent) {
+    if (!dragTagPos.current || !tagPos || !preview.current) return; const r = preview.current.getBoundingClientRect();
+    dragTagPos.current.moved = true;
+    setTagPos({ ...tagPos, x: Math.min(0.97, Math.max(0, (e.clientX - r.left - dragTagPos.current.dx) / r.width)), y: Math.min(0.95, Math.max(0, (e.clientY - r.top - dragTagPos.current.dy) / r.height)) });
+  }
+  function endTagPos() {
+    const d = dragTagPos.current; dragTagPos.current = null; const p = tagPos; setTagPos(null);
+    if (!p) return;
+    if (d?.moved) patchTag(p.i, { x: +p.x.toFixed(4), y: +p.y.toFixed(4) });
+    const x = tagRows.find((r) => r.i === p.i); if (x) { setSel({ kind: "tag", i: p.i }); setEditTag({ name: x.g.name, title: x.g.title, dur: x.g.dur }); }
+  }
 
   return (
     <div className="cap">
       {/* preview */}
-      <div ref={preview} className="cap-preview" onClick={() => { if (placing == null) (v.current?.paused ? v.current?.play() : v.current?.pause()); }}>
+      <div className="cap-preview" onClick={() => (v.current?.paused ? v.current?.play() : v.current?.pause())}>
+        <div ref={preview} className="cap-frame">
         <video ref={v} playsInline preload="metadata" src={src} style={{ width: "100%", aspectRatio: "16 / 9", display: "block", background: "#000" }} />
-        {placing && selTag && (
-          <div style={{ position: "absolute", inset: 0, cursor: "move", touchAction: "none" }} onClick={(e) => e.stopPropagation()}
-            onPointerMove={(e) => { if (!dragTagPos.current || !preview.current) return; const r = preview.current.getBoundingClientRect();
-              setPlacing({ x: Math.min(0.97, Math.max(0, (e.clientX - r.left - dragTagPos.current.dx) / r.width)), y: Math.min(0.95, Math.max(0, (e.clientY - r.top - dragTagPos.current.dy) / r.height)) }); }}
-            onPointerUp={() => { dragTagPos.current = null; }}>
-            <div style={{ position: "absolute", left: `${placing.x * 100}%`, top: `${placing.y * 100}%`, outline: "2px dashed #FFD166", outlineOffset: 3, borderRadius: 4 }}
-              onPointerDown={(e) => { (e.currentTarget.parentElement as HTMLDivElement).setPointerCapture(e.pointerId); const r = e.currentTarget.getBoundingClientRect(); dragTagPos.current = { dx: e.clientX - r.left, dy: e.clientY - r.top }; }}>
-              <TagMock name={selTag.g.name} sub={selTag.g.title} st={tagStyle ?? {}} frameW={pw} />
+        {tagShown && (() => {
+          const live = tagPos && tagPos.i === tagShown.i ? tagPos : null; const p = spot(tagShown.g);
+          const x = live ? live.x : p.x, y = live ? live.y : p.y;
+          const visible = !!live || p.custom;        // otherwise the tag is already burned into the video: drag a clear handle over it
+          return (
+            <div title="Drag to move this name tag" onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => startTagPos(e, tagShown.i, x, y)} onPointerMove={moveTagPos} onPointerUp={endTagPos} onPointerCancel={endTagPos}
+              className={`cap-tagpos${sel?.kind === "tag" && sel.i === tagShown.i ? " on" : ""}`}
+              style={{ position: "absolute", left: `${x * 100}%`, top: `${y * 100}%`, touchAction: "none", cursor: live ? "grabbing" : "grab" }}>
+              <div style={{ opacity: visible ? 1 : 0 }}><TagMock name={tagShown.g.name} sub={tagShown.g.title} st={tagStyle ?? {}} frameW={pw} /></div>
             </div>
-          </div>
-        )}
-        {!placing && tagShown && tagShown.g.x != null && (
-          <div style={{ position: "absolute", left: `${tagShown.g.x * 100}%`, top: `${(tagShown.g.y ?? 0.75) * 100}%`, pointerEvents: "none", opacity: .9 }}>
-            <TagMock name={tagShown.g.name} sub={tagShown.g.title} st={tagStyle ?? {}} frameW={pw} />
-          </div>
-        )}
+          );
+        })()}
+        </div>
+        {tagPos && <div className="cap-flag" style={{ background: "rgba(255,209,102,.92)", color: "#111" }}>Let go to drop the name tag here</div>}
         {removed.some((r) => t >= r.a && t < r.b) && <div className="cap-flag">This part is deleted</div>}
       </div>
-
-      {placing && (
-        <div className="cap-bar" style={{ justifyContent: "space-between", borderColor: "rgba(255,209,102,.5)" }}>
-          <span>Drag the name tag on the video to where you want it.</span>
-          <span className="row" style={{ gap: 8 }}>
-            <button className="ghost" onClick={() => setPlacing(null)}>Cancel</button>
-            <button onClick={() => { if (selTag) patchTag(selTag.i, { x: +placing.x.toFixed(4), y: +placing.y.toFixed(4) }); setPlacing(null); }}>Done</button>
-          </span>
-        </div>
-      )}
 
       {/* transport */}
       <div className="cap-transport">
@@ -209,15 +270,26 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
                   </div>
                 );
               })}
+              {bounds.slice(1, -1).map((x) => (
+                <div key={`h${x}`} className={`cap-handle${bDrag && near(bDrag.cur, x) ? " on" : ""}`} style={{ left: x * pps - 9 }} title="Drag to trim"
+                  onClick={(e) => e.stopPropagation()} onPointerDown={(e) => startEdge(e, x)} onPointerMove={moveEdge} onPointerUp={endEdge} onPointerCancel={endEdge}><i /></div>
+              ))}
+              {bDrag && <span className="cap-edge-time" style={{ left: bDrag.cur * pps }}>{tc(bDrag.cur)}</span>}
             </div>
             {/* name tag track */}
             <div className="cap-track tags" style={{ top: 98, left: half, width: dur * pps }}>
-              {tagRows.map((x) => (
-                <div key={x.i} className={`cap-tag${selTag?.i === x.i ? " on" : ""}`} style={{ left: x.f * pps, width: Math.max(18, x.g.dur * pps) }}
-                  onClick={(e) => { e.stopPropagation(); setSel({ kind: "tag", i: x.i }); setEditTag({ name: x.g.name, title: x.g.title, dur: x.g.dur }); seek(x.f + 0.5); }}>
-                  {x.g.dur * pps > 50 && <span>{x.g.name}</span>}
-                </div>
-              ))}
+              {tagRows.map((x) => {
+                const d = tagDrag && tagDrag.i === x.i ? tagDrag : null; const f = d ? d.f : x.f, len = d ? d.d : x.g.dur;
+                return (
+                  <div key={x.i} className={`cap-tag${selTag?.i === x.i || d ? " on" : ""}`} style={{ left: f * pps, width: Math.max(18, len * pps), touchAction: "none", cursor: d ? "grabbing" : "grab" }}
+                    title="Drag to move · drag the right edge to make it longer"
+                    onClick={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => startTagDrag(e, x.i, x.f, x.g.dur, "move")} onPointerMove={moveTagDrag} onPointerUp={endTagDrag} onPointerCancel={endTagDrag}>
+                    {len * pps > 50 && <span>{x.g.name}</span>}
+                    <em className="grip" onPointerDown={(e) => startTagDrag(e, x.i, x.f, x.g.dur, "dur")} onPointerMove={moveTagDrag} onPointerUp={endTagDrag} />
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -231,7 +303,7 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
           <button className="tool" disabled={disabled} onClick={split}><Icon name="split" size={22} /><span>Split</span></button>
           <button className="tool" disabled={disabled || !segAt} onClick={() => segAt && setSel({ kind: "seg", a: segAt.a, b: segAt.b })}><Icon name="scissors" size={22} /><span>Select part</span></button>
           <button className="tool" disabled={disabled} onClick={addTag}><Icon name="text" size={22} /><span>Add name tag</span></button>
-          <span className="hint">Scroll the timeline to move. <b>Split</b> where a part starts and ends, tap the part, then <b>Delete</b>.</span>
+          <span className="hint"><b>Drag</b> a name tag on the video to place it, or along the timeline to change when. <b>Split</b>, then drag a part&apos;s edge to trim or tap it to <b>Delete</b>.</span>
         </>)}
         {selSeg && (<>
           <span className="what">Part {short(selSeg.a)}–{short(selSeg.b)} <span className="dim">({short(selSeg.b - selSeg.a)})</span></span>
@@ -248,7 +320,7 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
           <label className="row" style={{ gap: 4, margin: 0 }}><input aria-label="Seconds on screen" type="number" min={1.5} max={30} step={0.5} value={editTag.dur} style={{ width: 70 }}
             onChange={(e) => setEditTag({ ...editTag, dur: +e.target.value })} onBlur={() => patchTag(selTag.i, { dur: Math.max(1.5, editTag.dur || 5.5) })} />s</label>
           <button className="tool" onClick={() => { patchTag(selTag.i, { start: +toMaster(t, keep, fps).toFixed(3) }); }}><Icon name="move" size={22} /><span>Move here</span></button>
-          <button className="tool" onClick={() => { v.current?.pause(); setPlacing({ x: selTag.g.x ?? 0.047, y: selTag.g.y ?? 0.75 }); }}><Icon name="move" size={22} /><span>Position</span></button>
+          {selTag.g.x != null && <button className="tool" onClick={() => patchTag(selTag.i, { x: undefined, y: undefined })}><Icon name="undo" size={22} /><span>Auto spot</span></button>}
           <button className="tool danger-tool" onClick={() => { remember(); onTags(tags.filter((_, j) => j !== selTag.i)); setSel(null); }}><Icon name="trash" size={22} /><span>Delete</span></button>
           <button className="tool" onClick={() => setSel(null)}><Icon name="check" size={22} /><span>Done</span></button>
         </>)}

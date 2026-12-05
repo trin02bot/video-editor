@@ -95,7 +95,7 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
   const undo = () => { const last = history[history.length - 1]; if (!last) return; setHistory(history.slice(0, -1)); onRemovals(last.removals); onTags(last.tags); setSplits(last.splits); setSel(null); };
 
   // segments of the video track = between splits (and edges of removed parts)
-  const bounds = useMemo(() => [...new Set([0, ...splits, ...removed.flatMap((r) => [r.a, r.b]), dur].map((x) => +x.toFixed(2)))].filter((x) => x >= 0 && x <= dur).sort((a, b) => a - b), [splits, removed, dur]);
+  const bounds = useMemo(() => [...new Set([0, ...splits, ...removed.flatMap((r) => [r.a, r.b]), dur].map((x) => +x.toFixed(2)))].map((x) => Math.min(x, dur)).filter((x) => x >= 0).sort((a, b) => a - b), [splits, removed, dur]);
   const segs = bounds.slice(0, -1).map((a, i) => ({ a, b: bounds[i + 1] })).filter((s) => s.b - s.a > 0.05);
   const isRemoved = (a: number, b: number) => removed.some((r) => a >= r.a - 0.05 && b <= r.b + 0.05);
   const segAt = segs.find((s) => t >= s.a && t < s.b);

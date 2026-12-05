@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/useAuth";
-import type { Camera, Deliverable, Job, Person, Project } from "@/lib/types";
+import type { Camera, Deliverable, Job, Person, Project, Removal } from "@/lib/types";
 import Icon from "@/components/Icon";
 import Processing from "@/components/Processing";
 import TranscriptEditor, { type Word } from "@/components/TranscriptEditor";
@@ -31,6 +31,59 @@ export default function EditPage({ params }: { params: { id: string } }) {
   const [exportUrl, setExportUrl] = useState("");
   const [parts, setParts] = useState<(Deliverable & { url?: string })[]>([]);
 
+  // ---- every edit is one step in a shared history (undo/redo) and is saved the moment it's made
+  type Doc = { removals: Removal[]; lt: Record<string, unknown>; picks: Pick[]; splits: number[]; titles: Record<string, string> };
+  const pRef = useRef<Project | null>(null); pRef.current = p;
+  const peopleRef = useRef<Person[]>([]); peopleRef.current = people;
+  const epRef = useRef<Deliverable | null>(null); epRef.current = episode;
+  const lsSplits = useRef<number[]>([]);
+  const past = useRef<Doc[]>([]); const future = useRef<Doc[]>([]); const lastKey = useRef<{ key: string; t: number } | null>(null);
+  const [, bump] = useState(0);
+  const [save, setSave] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const chain = useRef<Promise<void>>(Promise.resolve()); const pending = useRef(0);
+  const docNow = (): Doc => {
+    const pp = pRef.current!, es = pp.outputs?.editor_splits as { job?: string; at?: number[] } | undefined;
+    return { removals: pp.removals ?? [], lt: (pp.outputs?.lower_thirds ?? {}) as Record<string, unknown>, picks: (pp.outputs?.camera_overrides ?? []) as Pick[],
+      splits: es && es.job === epRef.current?.job_id ? es.at ?? [] : lsSplits.current, titles: Object.fromEntries(peopleRef.current.map((x) => [x.id, x.title ?? ""])) };
+  };
+  function persist(patch: Partial<Project>, titles: [string, string][]) {
+    pending.current += 1; setSave("saving");
+    chain.current = chain.current.then(async () => {
+      let ok = false;
+      for (let i = 0; i < 4 && !ok; i++) {
+        const { error } = await supabase.from("projects").update(patch).eq("id", pRef.current!.id);
+        const te = await Promise.all(titles.map(([id, title]) => supabase.from("people").update({ title }).eq("id", id)));
+        ok = !error && te.every((r) => !r.error);
+        if (!ok) await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
+      }
+      pending.current -= 1;
+      setSave(!ok ? "error" : pending.current ? "saving" : "saved");
+    });
+  }
+  function applyDoc(d: Doc) {
+    const pp = pRef.current!;
+    const outputs = { ...(pp.outputs ?? {}), lower_thirds: d.lt, camera_overrides: d.picks, editor_splits: { job: epRef.current?.job_id ?? null, at: d.splits } };
+    const next = { ...pp, removals: d.removals, outputs } as Project; pRef.current = next; setP(next);
+    const changed = peopleRef.current.filter((x) => d.titles[x.id] !== undefined && (x.title ?? "") !== d.titles[x.id]);
+    if (changed.length) { const ppl = peopleRef.current.map((x) => (d.titles[x.id] !== undefined ? { ...x, title: d.titles[x.id] } : x)); peopleRef.current = ppl; setPeople(ppl); }
+    setDirty(true);
+    persist({ removals: d.removals, outputs } as Partial<Project>, changed.map((x) => [x.id, d.titles[x.id]]));
+  }
+  /** One edit. Rapid repeats of the same control (dragging a color, typing a title) count as one step. */
+  function commit(change: (d: Doc) => Doc, key?: string) {
+    if (!pRef.current) return;
+    const cur = docNow(), now = Date.now();
+    if (!(key && lastKey.current?.key === key && now - lastKey.current.t < 1200)) past.current = [...past.current.slice(-99), cur];
+    lastKey.current = key ? { key, t: now } : null;
+    future.current = []; applyDoc(change(cur)); bump((x) => x + 1);
+  }
+  function undo() { const prev = past.current.pop(); if (!prev) return; future.current.push(docNow()); lastKey.current = null; applyDoc(prev); bump((x) => x + 1); }
+  function redo() { const nxt = future.current.pop(); if (!nxt) return; past.current.push(docNow()); lastKey.current = null; applyDoc(nxt); bump((x) => x + 1); }
+  useEffect(() => {                                  // don't lose an edit that's still saving
+    const warn = (e: BeforeUnloadEvent) => { if (pending.current) { e.preventDefault(); e.returnValue = ""; } };
+    window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn);
+  }, []);
+
   async function load() {
     const [a, b, c, d, e, t] = await Promise.all([
       supabase.from("projects").select("*").eq("id", params.id).single(),
@@ -42,6 +95,7 @@ export default function EditPage({ params }: { params: { id: string } }) {
     ]);
     setP(a.data); setPeople(b.data ?? []); setCams(c.data ?? []); setJobs(d.data ?? []);
     const ep = (e.data ?? [])[0] ?? null; setEpisode(ep);
+    if (ep) { try { lsSplits.current = JSON.parse(localStorage.getItem(`splits:${params.id}:${ep.job_id}`) || "[]"); } catch { /* none */ } }
     if (ep && ep.id !== epId.current) {                // only reload the player when a new version arrives
       epId.current = ep.id;
       const b = supabase.storage.from("deliverables");
@@ -85,11 +139,6 @@ export default function EditPage({ params }: { params: { id: string } }) {
   const lt = (p.outputs?.lower_thirds ?? {}) as { manual?: boolean; tags?: Tag[] } & Record<string, unknown>;
   const ready = !!(episode && src && tl && tl.job === episode.job_id);
 
-  async function saveProject(patch: Partial<Project>) {
-    setP((cur) => ({ ...cur!, ...patch })); setDirty(true);       // functional: back-to-back saves (undo) must not overwrite each other
-    await supabase.from("projects").update(patch).eq("id", p!.id);
-    setSaved("Saved"); setTimeout(() => setSaved(""), 1500);
-  }
   async function exportPart(start: number, end: number) {
     const fmt = (x: number) => `${Math.floor(x / 60)}m${String(Math.floor(x % 60)).padStart(2, "0")}s`;
     const { error } = await supabase.from("jobs").insert({ project_id: p!.id, kind: "excerpt", params: { start, end, title: `${p!.name} ${fmt(start)}-${fmt(end)}` } });
@@ -98,11 +147,18 @@ export default function EditPage({ params }: { params: { id: string } }) {
   }
   async function apply() {
     if (working) return;
+    // fastest path first: only new cuts -> cut the finished file (no re-render); otherwise re-render just the episode
+    const now = settingsSnapshot(p!, cams, people), last = lastEditSnapshot(jobs);
+    const strip = (x: string) => { try { const o = JSON.parse(x); const r = o.removals ?? []; delete o.removals; return { rest: JSON.stringify(o), r: (r as Removal[]).map((y) => JSON.stringify(y)) }; } catch { return null; } };
+    const a = last ? strip(last) : null, b = strip(now);
+    const cutsOnly = !!a && !!b && a.rest === b.rest && a.r.every((x) => b.r.includes(x)) && (p!.removals ?? []).every((r) => r.start != null && r.end != null);
     setDirty(false);
-    const { error } = await supabase.from("jobs").insert({ project_id: p!.id, kind: "full", params: { reason: "manual edit", settings: settingsSnapshot(p!, cams, people) } });
-    setSaved(error ? "That didn't start. Please try again." : "Rendering your changes. Export will download the new version when it's done.");
+    const { error } = await supabase.from("jobs").insert({ project_id: p!.id, kind: cutsOnly ? "redo" : "full",
+      params: cutsOnly ? { mode: "cut", reason: "manual edit", settings: now } : { reason: "manual edit", settings: now, only: ["episode", "transcript"] } });
+    setSaved(error ? "That didn't start. Please try again." : cutsOnly ? "Exporting your cuts. This usually takes a few minutes." : "Rendering your changes (only the parts that changed). Export downloads the new version when it's done.");
     load();
   }
+
 
   // changes not in the rendered video yet: deleted parts still visible in it, or edited name tags
   const pendingCuts = tl ? p.removals.filter((r) => r.start != null && r.end != null && tl.keep.some(([a, b]) => r.end! > a / tl.fps + 0.05 && r.start! < b / tl.fps - 0.05)).length : 0;
@@ -119,6 +175,11 @@ export default function EditPage({ params }: { params: { id: string } }) {
           <h1 style={{ margin: "4px 0 0", fontSize: 30 }}>Edit video</h1>
         </div>
         <div className="row" style={{ gap: 10 }}>
+          {save !== "idle" && <span className={`savestate ${save}`} role="status">{save === "saving" ? "Saving…" : save === "saved" ? "✓ All changes saved" : "Not saved: check your connection"}{save === "error" && <button className="quiet" onClick={() => applyDoc(docNow())}>Retry</button>}</span>}
+          <span className="row" style={{ gap: 2 }}>
+            <button className="quiet" aria-label="Undo" title="Undo (⌘Z)" disabled={!past.current.length} onClick={undo}><Icon name="undo" size={20} /></button>
+            <button className="quiet" aria-label="Redo" title="Redo (⇧⌘Z)" disabled={!future.current.length} onClick={redo}><span style={{ display: "inline-flex", transform: "scaleX(-1)" }}><Icon name="undo" size={20} /></span></button>
+          </span>
           {saved && <span className="muted" style={{ fontSize: 13 }}>{saved}</span>}
           {changes > 0 ? (<>
             {exportUrl && <a className="btn ghost" href={exportUrl} title="Downloads the version without your new changes">Download current</a>}
@@ -135,13 +196,15 @@ export default function EditPage({ params }: { params: { id: string } }) {
       <div style={{ marginTop: 18 }}>
         {ready ? (
           <CapEditor src={src} keep={tl!.keep} fps={tl!.fps} shots={tl!.shots} storageKey={`${p.id}:${episode!.job_id}`}
-            removals={p.removals} onRemovals={(r) => saveProject({ removals: r })} disabled={gone} seekTo={seekTo}
+            removals={p.removals} onRemovals={(r) => commit((d) => ({ ...d, removals: r }))} disabled={gone} seekTo={seekTo}
             cameras={video.map((c) => c.label)} picks={(p.outputs?.camera_overrides ?? []) as Pick[]}
-            onPicks={(picks) => saveProject({ outputs: { ...p.outputs, camera_overrides: picks } })}
+            onPicks={(picks) => commit((d) => ({ ...d, picks }))}
+            splits={docNow().splits} onSplits={(sp) => commit((d) => ({ ...d, splits: sp }))}
+            onUndo={undo} onRedo={redo} canUndo={past.current.length > 0} canRedo={future.current.length > 0}
             onExportPart={exportPart} people={people}
             tagStyle={{ accent: kit?.accent, ...(kit?.lower_thirds ?? {}), ...(lt as LTStyle) }}
             tags={lt.manual ? (lt.tags ?? []) : tl!.tags}
-            onTags={(tags) => saveProject({ outputs: { ...p.outputs, lower_thirds: { ...lt, manual: true, tags } } })} />
+            onTags={(tags) => commit((d) => ({ ...d, lt: { ...d.lt, manual: true, tags } }))} />
         ) : (
           <div className="card"><p className="muted" style={{ margin: 0 }}>
             {!episode ? "The editor opens after the first edit is delivered."
@@ -171,7 +234,7 @@ export default function EditPage({ params }: { params: { id: string } }) {
         <summary style={{ cursor: "pointer", fontWeight: 600 }}>Edit by text <span className="dim" style={{ fontWeight: 400, fontSize: 13 }}>· select words to cut them, remove “um”s in one click</span></summary>
         <div style={{ marginTop: 14 }}>
           {words && words.length
-            ? <TranscriptEditor words={words} people={people} removals={p.removals} disabled={gone} onChange={(r) => saveProject({ removals: r })}
+            ? <TranscriptEditor words={words} people={people} removals={p.removals} disabled={gone} onChange={(r) => commit((d) => ({ ...d, removals: r }))}
                 onSeek={ready ? (t) => setSeekTo({ t, n: Date.now() }) : undefined} />
             : <p className="muted" style={{ margin: 0 }}>The transcript appears here after the first edit.</p>}
         </div>
@@ -182,11 +245,8 @@ export default function EditPage({ params }: { params: { id: string } }) {
         <div style={{ marginTop: 14 }}>
           <LowerThirds style={{ ...(kit?.lower_thirds ?? {}), ...((lt as LTStyle) ?? {}) }} brandAccent={kit?.accent ?? "#2F8BFF"} people={people}
             showName={kit?.show_name ?? ""} guestSub={p.guest_subline}
-            onStyle={(st) => saveProject({ outputs: { ...p.outputs, lower_thirds: { ...lt, ...st } } })}
-            onTitle={async (person, title) => {
-              setPeople(people.map((x) => (x.id === person.id ? { ...x, title } : x)));
-              await supabase.from("people").update({ title }).eq("id", person.id); setDirty(true);
-            }} />
+            onStyle={(st) => commit((d) => ({ ...d, lt: { ...d.lt, ...st } }), "style")}
+            onTitle={(person, title) => commit((d) => ({ ...d, titles: { ...d.titles, [person.id]: title } }), `title:${person.id}`)} />
         </div>
       </details>
     </>

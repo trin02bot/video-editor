@@ -295,3 +295,6 @@ details.dl-menu > summary { list-style: none; } details.dl-menu > summary::-webk
 .cap-modes{display:inline-flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:12px;margin-right:6px}
 .cap-modes button{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:0;padding:6px 12px;background:transparent;border:0;color:var(--text);font-size:12px}
 .cap-modes button.on{background:#3B8BFF;color:#fff;border-radius:9px}
+.savestate{font-size:13px;display:inline-flex;align-items:center;gap:6px;color:var(--muted,#aab)}
+.savestate.saved{color:#34D399}
+.savestate.error{color:#FF5A6E}

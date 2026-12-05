@@ -38,6 +38,7 @@ export function errorFix(job: Job): Fix {
 /** Everything that changes the edit, so we can tell when the video is out of date. */
 export function settingsSnapshot(p: Project, cams: Camera[], people: Person[]) {
   const o = { ...(p.outputs ?? {}) } as Record<string, unknown>;
+  delete o.editor_splits;                                    // cut points are a working aid, not part of the video
   return JSON.stringify({
     o, angles: [...(p.angles ?? [])].sort(), removals: p.removals ?? [],
     cams: cams.map((c) => [c.label, c.person_order, [...c.frontal].sort()]).sort(),
@@ -47,7 +48,8 @@ export function settingsSnapshot(p: Project, cams: Camera[], people: Person[]) {
 
 /** The settings the latest full edit was made with (null if it predates tracking). */
 export function lastEditSnapshot(jobs: Job[]): string | null | undefined {
-  const j = jobs.find((x) => (x.kind === "full" || x.kind === "redo") && x.status !== "failed" && !(x.params as Record<string, unknown>)?.only);
+  const j = jobs.find((x) => { const only = (x.params as Record<string, unknown>)?.only as string[] | undefined;
+    return (x.kind === "full" || x.kind === "redo") && x.status !== "failed" && (!only || only.includes("episode")); });
   if (!j) return undefined;                                   // never edited
   return ((j.params as Record<string, unknown>)?.settings as string | undefined) ?? null;
 }

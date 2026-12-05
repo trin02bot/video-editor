@@ -265,6 +265,67 @@ def export_excerpt(job):
         update("jobs", job["id"], status="failed", finished_at="now()", error=msg)
 
 
+def fast_export(job):
+    """Export only new cuts: cut the finished episode file itself (frame-accurate, mostly stream copy) instead of
+    re-running the edit. Doesn't need the raw footage."""
+    import re, shutil, tempfile
+    from . import deliver, fastcut, transcribe
+    from .media import FPS
+    jid, pid = job["id"], job["project_id"]
+    try:
+        p = select("projects", id=pid)[0]
+        tr = (select("transcripts", project_id=pid) or [None])[0]
+        eps = http.get(f"{URL}/rest/v1/deliverables", params={"project_id": f"eq.{pid}", "kind": "eq.episode", "order": "created_at.desc", "limit": "1"}).json()
+        if not tr or not tr.get("keep") or not eps:
+            raise ValueError("There's no finished episode to cut yet.")
+        ep = eps[0]
+        if tr.get("keep_job") != ep["job_id"]:
+            raise ValueError("The editor's timeline is out of date. Use Export · render instead.")
+        keep_old = tr["keep"]
+        rem = [(float(r["start"]), float(r["end"])) for r in (p.get("removals") or []) if r.get("start") is not None and r.get("end") is not None]
+        keep_new = fastcut.subtract(keep_old, rem)
+        ranges = fastcut.to_final(keep_old, keep_new)
+        total = sum(b - a for a, b in keep_old)
+        if ranges == [(0, total)]:
+            update("jobs", jid, status="done", progress=1.0, finished_at="now()", log=["Nothing new to cut."]); return
+        work = Path(tempfile.mkdtemp(dir=str(DATA) if DATA.exists() else None))
+        log = lambda m: (print(m, flush=True), update("jobs", jid, log=[m]))
+        update("jobs", jid, stage="exporting", progress=0.05)
+        src = download("deliverables", ep["storage_path"], work / "episode.mp4")
+        update("jobs", jid, progress=0.3)
+        name = Path(ep["storage_path"]).name
+        out = fastcut.cut(src, ranges, work / "w", work / name, title=p.get("name", ""), log=log)
+        update("jobs", jid, progress=0.75)
+        org = p["org_id"]; dest = f"{org}/{pid}/{jid}/{name}"
+        upload("deliverables", dest, out, "video/mp4")
+        insert("deliverables", project_id=pid, job_id=jid, kind="episode", title=out.stem, storage_path=dest, bytes=out.stat().st_size)
+        # the editor's clock now matches the new file
+        r = http.post(f"{URL}/rest/v1/transcripts", json={"project_id": pid, "keep": keep_new, "keep_fps": FPS, "keep_job": jid,
+                                                         "shots": fastcut.shots_after(tr.get("shots") or [], ranges), "updated_at": "now()"},
+                      headers={"Prefer": "resolution=merge-duplicates,return=minimal"}); r.raise_for_status()
+        words = tr.get("words") or []                   # captions follow the new cut
+        if words:
+            tw = []
+            for a, b, w, *_ in words:
+                if transcribe.is_filler(w):
+                    continue
+                m = deliver.map_time((a + b) / 2, keep_new)
+                if m is not None:
+                    ta, tb = deliver.map_time(a, keep_new), deliver.map_time(b, keep_new)
+                    tw.append((ta if ta is not None else m, tb if tb is not None else m, w, 0))
+            stem = re.sub(r"[^A-Za-z0-9]+", "_", p.get("name", "episode")).strip("_") or "episode"
+            sf = deliver.srt(tw, work / f"{stem}_Captions.srt")
+            sdest = f"{org}/{pid}/{jid}/{sf.name}"; upload("deliverables", sdest, sf, "application/x-subrip")
+            insert("deliverables", project_id=pid, job_id=jid, kind="srt", title=sf.stem, storage_path=sdest, bytes=sf.stat().st_size)
+        shutil.rmtree(work, ignore_errors=True)
+        update("jobs", jid, status="done", progress=1.0, finished_at="now()")
+        update("projects", pid, status="review", review_status="ready", approved_at=None)
+    except Exception as e:
+        msg = str(e) if isinstance(e, ValueError) else "The quick export didn't work. Try Export · render instead."
+        print("fast export failed:", e, traceback.format_exc()[-1500:], flush=True)
+        update("jobs", jid, status="failed", finished_at="now()", error=msg)
+
+
 def handle(job):
     busy = [j for j in select("jobs", project_id=job["project_id"], status="running") if j["id"] != job["id"]]
     if job["kind"] == "delete":                       # delete the whole project (rows cascade, this job included)
@@ -279,6 +340,8 @@ def handle(job):
         update("jobs", job["id"], status="failed", finished_at="now()",
                error="Skipped: this episode is already being edited. Wait for that edit to finish.")
         return
+    if job["kind"] == "redo" and (job.get("params") or {}).get("mode") == "cut":    # cuts only: no raw footage needed
+        fast_export(job); return
     if (select("projects", id=job["project_id"]) or [{}])[0].get("footage_deleted_at"):
         update("jobs", job["id"], status="failed", finished_at="now()",
                error="The raw footage for this episode was deleted after delivery, so it can't be edited again. "
@@ -342,7 +405,7 @@ def handle(job):
         update("projects", job["project_id"], status="review")
         if job["kind"] in ("full", "redo"):            # delivered: start the raw-footage deletion countdown
             cleanup.schedule(job["project_id"], http)
-            if not (params.get("only")):                # a new version is waiting for the client's review
+            if not params.get("only") or "episode" in params["only"]:   # a new version is waiting for the client's review
                 update("projects", job["project_id"], review_status="ready", approved_at=None)
     except fetch.LinkError as e:
         update("jobs", job["id"], status="failed", error=f"Footage link problem: {e}", finished_at="now()")

@@ -27,7 +27,9 @@ function toFinal(m: number, keep: Keep, fps: number) {
 
 /** CapCut-style editor: preview, a scrolling timeline under a fixed playhead (video + name-tag tracks),
  *  and a toolbar: Split, Delete, Add name tag, Undo. Deleted parts are skipped in the preview right away. */
-export default function CapEditor({ src, keep, fps, shots, removals, onRemovals, tags, onTags, people, tagStyle, onExportPart, disabled, storageKey, seekTo, cameras, picks, onPicks }: {
+export default function CapEditor({ src, keep, fps, shots, removals, onRemovals, tags, onTags, people, tagStyle, onExportPart, disabled, storageKey, seekTo, cameras, picks, onPicks, splits, onSplits, onUndo, onRedo, canUndo, canRedo }: {
+  splits: number[]; onSplits: (s: number[]) => void;                 // cut points, saved with the project
+  onUndo: () => void; onRedo: () => void; canUndo: boolean; canRedo: boolean;
   cameras?: string[]; picks?: Pick[]; onPicks?: (p: Pick[]) => void;
   seekTo?: { t: number; n: number };                              // master time to jump to (from the transcript)
   src: string; keep: Keep; fps: number; shots: [string, number][]; removals: Removal[]; onRemovals: (r: Removal[]) => void;
@@ -42,9 +44,7 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
   const [W, setW] = useState(900); const [pw, setPw] = useState(900);
   const [zoom, setZoom] = useState(0.35);                       // 0..1 slider -> pixels per second
   const pps = useMemo(() => { const fit = dur ? (W - 40) / dur : 1; return fit * Math.pow(400, zoom); }, [zoom, dur, W]);
-  const [splits, setSplits] = useState<number[]>([]);
   const [sel, setSel] = useState<Sel>(null);
-  const [history, setHistory] = useState<{ removals: Removal[]; tags: Tag[]; splits: number[] }[]>([]);
   const [editTag, setEditTag] = useState<{ name: string; title: string; dur: number } | null>(null);
   const [tagPos, setTagPos] = useState<{ i: number; x: number; y: number } | null>(null);      // tag being dragged on the video
   const dragTagPos = useRef<{ dx: number; dy: number; moved: boolean } | null>(null);
@@ -57,9 +57,6 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
   const userScroll = useRef(false);
   const [touched, setTouched] = useState<Set<number>>(new Set());     // tags changed here: drawn on the preview until the next render
 
-  // splits are only a working aid: remembered in this browser
-  useEffect(() => { try { setSplits(JSON.parse(localStorage.getItem(`splits:${storageKey}`) || "[]")); } catch { /* none */ } }, [storageKey]);
-  useEffect(() => { try { localStorage.setItem(`splits:${storageKey}`, JSON.stringify(splits)); } catch { /* private mode */ } }, [splits, storageKey]);
   useEffect(() => {
     const ro = new ResizeObserver(() => { setW(scroller.current?.clientWidth ?? 900); setPw(preview.current?.clientWidth ?? 900); });
     if (scroller.current) ro.observe(scroller.current); if (preview.current) ro.observe(preview.current);
@@ -105,8 +102,6 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
     if (!userScroll.current || !scroller.current || !v.current) return;
     const x = Math.max(0, Math.min(dur, scroller.current.scrollLeft / pps)); v.current.currentTime = x; setT(x);
   };
-  const remember = () => setHistory((h) => [...h.slice(-30), { removals, tags, splits }]);
-  const undo = () => { const last = history[history.length - 1]; if (!last) return; setHistory(history.slice(0, -1)); if (last.removals !== removals) onRemovals(last.removals); if (last.tags !== tags) onTags(last.tags); setSplits(last.splits); setSel(null); };
 
   // segments of the video track = between splits (and edges of removed parts)
   const bounds = useMemo(() => [...new Set([0, ...splitsEff, ...removed.flatMap((r) => [r.a, r.b]), dur].map((x) => +x.toFixed(2)))].map((x) => Math.min(x, dur)).filter((x) => x >= 0).sort((a, b) => a - b), [splitsEff, removed, dur]);
@@ -131,7 +126,7 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
   function endTrim() {
     if (!trim) return; const { side, orig, cur } = trim; setTrim(null);
     if (Math.abs(orig - cur) < 0.5 / fps) return;
-    remember(); const M = (x: number) => +toMaster(x, keep, fps).toFixed(3);
+    const M = (x: number) => +toMaster(x, keep, fps).toFixed(3);
     const cutting = side === "R" ? cur < orig : cur > orig;
     const touching = side === "R" ? removed0.find((r) => near(r.a, orig)) : removed0.find((r) => near(r.b, orig));
     let next = [...removals];
@@ -147,13 +142,14 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
   function splitAt(x: number) {
     x = Math.round(Math.max(0, Math.min(dur, x)) * fps) / fps;
     if (x < 0.1 || x > dur - 0.1 || bounds.some((b) => Math.abs(b - x) < 0.1)) return;
-    remember(); setSplits([...splits, +x.toFixed(3)]); setSel(null);
+    onSplits([...splits, +x.toFixed(3)]); setSel(null);
   }
   // keyboard: V select · B cut · Space play · Delete removes the selected part · Cmd/Ctrl+B split at playhead · Cmd/Ctrl+Z undo
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       const tg = e.target as HTMLElement; if (tg && /INPUT|TEXTAREA|SELECT/.test(tg.tagName)) return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); return; }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) onRedo(); else onUndo(); return; }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") { e.preventDefault(); onRedo(); return; }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") { e.preventDefault(); split(); return; }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "v" || e.key === "V") setTool("select");
@@ -184,23 +180,23 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
 
   function split() {
     if (bounds.some((x) => Math.abs(x - t) < 0.1)) return;
-    remember(); setSplits([...splits, +t.toFixed(2)]); setSel(null);
+    onSplits([...splits, +t.toFixed(2)]); setSel(null);
   }
   function deleteSeg(a: number, b: number) {
     if (b - a > 120 && !window.confirm(`Delete ${short(b - a)} of the episode (${short(a)} to ${short(b)})?`)) return;
-    remember(); onRemovals([...removals, { start: +toMaster(a, keep, fps).toFixed(3), end: +toMaster(b, keep, fps).toFixed(3), note: `Deleted ${short(a)}–${short(b)}` }]);
+    onRemovals([...removals, { start: +toMaster(a, keep, fps).toFixed(3), end: +toMaster(b, keep, fps).toFixed(3), note: `Deleted ${short(a)}–${short(b)}` }]);
     setSel(null); seek(b);
   }
   function restoreSeg(a: number, b: number) {
-    remember(); const hit = new Set(removed.filter((r) => !(r.b <= a || r.a >= b)).map((r) => r.i));
+    const hit = new Set(removed.filter((r) => !(r.b <= a || r.a >= b)).map((r) => r.i));
     onRemovals(removals.filter((_, i) => !hit.has(i))); setSel(null);
   }
   function addTag() {
-    const p = people[0]; remember();
+    const p = people[0]; 
     const next = [...tags, { start: +toMaster(t, keep, fps).toFixed(3), dur: 5.5, who: p?.slug ?? "", name: p?.name ?? "Name", title: p?.title ?? "" }];
     onTags(next); setTouched((s) => new Set(s).add(next.length - 1)); setSel({ kind: "tag", i: next.length - 1 }); setEditTag({ name: p?.name ?? "Name", title: p?.title ?? "", dur: 5.5 });
   }
-  const patchTag = (i: number, patch: Partial<Tag>) => { remember(); setTouched((s) => new Set(s).add(i)); onTags(tags.map((g, j) => (j === i ? { ...g, ...patch } : g))); };
+  const patchTag = (i: number, patch: Partial<Tag>) => { setTouched((s) => new Set(s).add(i)); onTags(tags.map((g, j) => (j === i ? { ...g, ...patch } : g))); };
 
   // camera colors under the video track
   const camColor: Record<string, string> = {}; const pal = ["#2E5FA8", "#2A8F6E", "#7A55B0", "#A8467A", "#2690A3"];
@@ -280,7 +276,8 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
           <button className="quiet" aria-label="Forward 1 frame" onClick={() => seek(t + 1 / fps)}>›</button>
         </span>
         <span className="row" style={{ gap: 6 }}>
-          <button className="quiet" aria-label="Undo" disabled={!history.length} onClick={undo}><Icon name="undo" size={20} /></button>
+          <button className="quiet" aria-label="Undo" title="Undo (⌘Z)" disabled={!canUndo} onClick={onUndo}><Icon name="undo" size={20} /></button>
+          <button className="quiet" aria-label="Redo" title="Redo (⇧⌘Z)" disabled={!canRedo} onClick={onRedo}><span style={{ display: "inline-flex", transform: "scaleX(-1)" }}><Icon name="undo" size={20} /></span></button>
           <Icon name="zoomout" size={18} />
           <input aria-label="Zoom timeline" type="range" min={0} max={1} step={0.01} value={zoom} onChange={(e) => setZoom(+e.target.value)} style={{ width: 110, minHeight: 0, padding: 0 }} />
           <Icon name="zoomin" size={18} />
@@ -380,7 +377,7 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
           {cameras && cameras.length > 1 && onPicks && !isRemoved(selSeg.a, selSeg.b) && (() => {
             const ma = +toMaster(selSeg.a, keep, fps).toFixed(3), mb = +toMaster(selSeg.b, keep, fps).toFixed(3);
             const cur = (picks ?? []).find((q) => q.start < mb - 0.05 && q.end > ma + 0.05)?.cam ?? "";
-            const set = (cam: string) => { remember(); onPicks([...(picks ?? []).filter((q) => !(q.start < mb && q.end > ma)), ...(cam ? [{ start: ma, end: mb, cam }] : [])]); };
+            const set = (cam: string) => { onPicks([...(picks ?? []).filter((q) => !(q.start < mb && q.end > ma)), ...(cam ? [{ start: ma, end: mb, cam }] : [])]); };
             return (
               <span className="cap-cams" role="group" aria-label="Camera for this part">
                 <span className="dim">Camera</span>
@@ -402,7 +399,7 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
             onChange={(e) => setEditTag({ ...editTag, dur: +e.target.value })} onBlur={() => patchTag(selTag.i, { dur: Math.max(1.5, editTag.dur || 5.5) })} />s</label>
           <button className="tool" onClick={() => { patchTag(selTag.i, { start: +toMaster(t, keep, fps).toFixed(3) }); }}><Icon name="move" size={22} /><span>Move here</span></button>
           {selTag.g.x != null && <button className="tool" onClick={() => patchTag(selTag.i, { x: undefined, y: undefined })}><Icon name="undo" size={22} /><span>Auto spot</span></button>}
-          <button className="tool danger-tool" onClick={() => { remember(); onTags(tags.filter((_, j) => j !== selTag.i)); setSel(null); }}><Icon name="trash" size={22} /><span>Delete</span></button>
+          <button className="tool danger-tool" onClick={() => { onTags(tags.filter((_, j) => j !== selTag.i)); setSel(null); }}><Icon name="trash" size={22} /><span>Delete</span></button>
           <button className="tool" onClick={() => setSel(null)}><Icon name="check" size={22} /><span>Done</span></button>
         </>)}
       </div>

@@ -7,7 +7,7 @@ import shutil
 import time
 from pathlib import Path
 
-from . import audio, deliver, faces, llm, multicam, render, shorts, speakers, sync, titles, trailer, transcribe
+from . import audio, deliver, faces, llm, multicam, render, shorts, speakers, sync, titles, trailer, transcribe, thumbnail
 from .config import Project
 from .media import FPS
 
@@ -193,6 +193,13 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
         f = render.mux(video, tl_audio, proj.out_dir / f"{proj.name}.mp4", title=f"{proj.brand.show_name} {proj.brand.episode_label}".strip())
         out["episode"] = str(f); S.output("episode", str(f))
         S.log(f"episode: {sum(s['k1']-s['k0'] for s in edl_tl)/FPS/60:.1f} min -> {f.name}")
+        if proj.limit is None and proj.outputs.thumbnails:
+            try:
+                th = thumbnail.build(proj, f, edl_tl, tags, llm.transcript_lines(proj, segs, path), proj.out_dir / "thumbnails", S.log)
+                if th:
+                    out["thumbnails"] = [str(x) for x in th]; S.output("thumbnails", out["thumbnails"])
+            except Exception as e:
+                S.log(f"thumbnails: skipped ({str(e).splitlines()[0][:160]})")
         if want("parts") and proj.outputs.parts_max_seconds:
             S.stage("parts")
             pdir = proj.out_dir / "parts"; pdir.mkdir(exist_ok=True)
@@ -211,7 +218,8 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
         S.stage("shorts")
         try:
             clips = shorts.build(proj, sy, fc, path, segs, gains, final_master, removals, S.log,
-                                 on_clip=lambda done: S.output("shorts", [c["file"] for c in done]))   # each clip delivered as it's made
+                                 on_clip=lambda done: S.output("shorts", [c["file"] for c in done]),
+                                 on_plan=lambda pl: (S.output("stills", pl[1]), S.output("clip_plan", str(pl[0]))))   # each clip delivered as it's made
         except Exception as e:
             S.log(f"shorts: skipped ({str(e).splitlines()[0][:160]})"); clips = []
         out["shorts"] = [c["file"] for c in clips]; S.output("shorts", out["shorts"])
@@ -220,7 +228,8 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
         try:
             viral = shorts.build(proj, sy, fc, path, segs, gains, final_master, removals, S.log, viral=True,
                                  avoid_extra=[(c["start"], c["end"]) for c in clips],
-                                 on_clip=lambda done: S.output("viral", [c["file"] for c in done]))
+                                 on_clip=lambda done: S.output("viral", [c["file"] for c in done]),
+                                 on_plan=lambda pl: (S.output("stills", pl[1]), S.output("clip_plan", str(pl[0]))))
         except Exception as e:
             S.log(f"viral clips: skipped ({str(e).splitlines()[0][:160]})"); viral = []
         if viral:
@@ -228,7 +237,9 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
             caps = (llm.post_captions(proj, viral) if proj.outputs.post_captions else None) or [f"{c['headline']}\n\nWatch the full conversation: [link]" for c in viral]
             mf = proj.out_dir / "viral" / "Viral_Clips.json"          # hook format, hook, why and caption per clip, for the app
             mf.write_text(json.dumps([{"n": c["n"], "file": Path(c["file"]).name, "format": c["format"], "hook": c["headline"],
-                                       "why": c["why"], "seconds": c["seconds"], "caption": cap} for c, cap in zip(viral, caps)], indent=1))
+                                       "why": c["why"], "seconds": c["seconds"], "caption": cap, "score": c.get("score"),
+                                       "reasons": {"hook": c.get("hook", ""), "emotion": c.get("emotion", ""), "quote": c.get("quote", "")}}
+                                      for c, cap in zip(viral, caps)], indent=1))
             out["viral_meta"] = str(mf); S.output("viral_meta", str(mf))
     if want("post_captions") and proj.outputs.post_captions and clips:
         S.stage("post_captions")
@@ -236,6 +247,12 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
         f = proj.out_dir / "shorts" / "Post_Captions.txt"
         f.write_text("\n\n".join(f"--- SHORT {c['n']}: {c['headline']} ---\n{cap}" for c, cap in zip(clips, caps)))
         out["post_captions"] = str(f); S.output("post_captions", str(f))
+    if clips:                                         # score + reasons per clip, for the app
+        sf = proj.out_dir / "shorts" / "Clips.json"
+        sf.write_text(json.dumps([{"n": c["n"], "file": Path(c["file"]).name, "headline": c["headline"], "why": c["why"], "seconds": c["seconds"],
+                                   "score": c.get("score"), "reasons": {"hook": c.get("hook", ""), "emotion": c.get("emotion", ""), "quote": c.get("quote", "")}}
+                                  for c in clips], indent=1))
+        out["shorts_meta"] = str(sf); S.output("shorts_meta", str(sf))
     if clips or viral:                                # every clip (and its post captions) in one download
         import zipfile
         z = proj.out_dir / f"{proj.name}_Clips.zip"

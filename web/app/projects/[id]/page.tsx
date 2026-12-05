@@ -10,6 +10,7 @@ import LazyVideo from "@/components/LazyVideo";
 import DownloadAll from "@/components/DownloadAll";
 import Processing from "@/components/Processing";
 import CaptionStyles from "@/components/CaptionStyles";
+import { FramingCheck, Score, type PlanItem, type Reasons } from "@/components/ClipExtras";
 import { projectStatus, episodeStatus, clock } from "@/lib/status";
 import { errorFix, friendlyError, lastEditSnapshot, settingsSnapshot } from "@/lib/guide";
 import { loadAccount, type Account } from "@/lib/account";
@@ -22,7 +23,7 @@ import LowerThirds, { type LTStyle } from "@/components/LowerThirds";
 
 const KIND_LABEL: Record<string, string> = {
   episode: "Full episode", part: "Full-quality parts", trailer: "Trailer", short: "Shorts",
-  transcript: "Transcript", srt: "YouTube captions (.srt)", post_captions: "Post captions", youtube: "YouTube title & description", clips_zip: "All clips (.zip)", rough: "First look (rough cut)", viral: "Viral clips", viral_meta: "Viral clip details", inspect: "Camera check",
+  transcript: "Transcript", srt: "YouTube captions (.srt)", post_captions: "Post captions", youtube: "YouTube title & description", clips_zip: "All clips (.zip)", rough: "First look (rough cut)", thumbnail: "Thumbnails", clip_still: "Clip framing", clip_plan: "Clip plan", shorts_meta: "Clip details", viral: "Viral clips", viral_meta: "Viral clip details", inspect: "Camera check",
 };
 
 export default function ProjectPage({ params }: { params: { id: string } }) {
@@ -117,7 +118,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   // transcript, captions and post captions are shown on the page, not just offered as files
   const [texts, setTexts] = useState<Record<string, string>>({});
   useEffect(() => {
-    const want = shown.filter((d) => ["transcript", "srt", "post_captions", "youtube", "viral_meta"].includes(d.kind) && urls[d.id] && texts[d.id] === undefined);
+    const want = shown.filter((d) => ["transcript", "srt", "post_captions", "youtube", "viral_meta", "shorts_meta", "clip_plan"].includes(d.kind) && urls[d.id] && texts[d.id] === undefined);
     if (!want.length) return;
     setTexts((t) => ({ ...t, ...Object.fromEntries(want.map((d) => [d.id, ""])) }));
     want.forEach((d) => fetch(urls[d.id]).then((r) => (r.ok ? r.text() : "")).then((s) => setTexts((t) => ({ ...t, [d.id]: s }))).catch(() => {}));
@@ -271,6 +272,16 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const vmDel = latest("viral_meta");
   const viralMeta: { file: string; format: string; hook: string; why: string; caption: string; seconds: number }[] =
     (() => { try { return vmDel && texts[vmDel.id] ? JSON.parse(texts[vmDel.id]) : []; } catch { return []; } })();
+  const smDel = latest("shorts_meta");
+  type Meta = { file: string; score?: number | null; reasons?: Reasons; why?: string };
+  const shortsMeta: Meta[] = (() => { try { return smDel && texts[smDel.id] ? JSON.parse(texts[smDel.id]) : []; } catch { return []; } })();
+  const planItems: PlanItem[] = (outputs.find((g) => g.kind === "clip_plan")?.items ?? []).flatMap((d) => { try { return texts[d.id] ? JSON.parse(texts[d.id]) as PlanItem[] : []; } catch { return []; } });
+  const stills = outputs.find((g) => g.kind === "clip_still")?.items ?? [];
+  const skips = ((p.outputs?.skip_clips ?? []) as { start: number; end: number }[]);
+  const isSkipped = (it: { start: number; end: number }) => skips.some((x) => Math.abs(x.start - it.start) < 1.5 && Math.abs(x.end - it.end) < 1.5);
+  const toggleSkip = (it: PlanItem) => saveProject({ outputs: { ...p.outputs, skip_clips: isSkipped(it) ? skips.filter((x) => !(Math.abs(x.start - it.start) < 1.5 && Math.abs(x.end - it.end) < 1.5)) : [...skips, { start: it.start, end: it.end }] } });
+  const skippedFile = (kind: string, title: string) => { const n = +(title.match(/^(?:Short|Viral)(\d+)/i)?.[1] ?? 0); const it = planItems.find((x) => x.kind === kind && x.n === n); return !!it && isSkipped(it); };
+  const thumbs = outputs.find((g) => g.kind === "thumbnail")?.items ?? [];
   const trailer = latest("trailer");
   const zip = latest("clips_zip");
   const curT = (tab2 ?? "clips");
@@ -601,18 +612,25 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
           ))}
         </div>
 
+        {(curT === "clips" || curT === "viral") && (
+          <FramingCheck items={planItems.filter((x) => x.kind === (curT === "clips" ? "short" : "viral"))} working={working}
+            stillUrl={(it) => { const d = stills.find((x) => x.title === `${it.kind === "short" ? "Short" : "Viral"}${String(it.n).padStart(2, "0")}_frame`); return d ? urls[d.id] : undefined; }}
+            skipped={isSkipped} onToggle={toggleSkip} />
+        )}
         {curT === "clips" && (clipsG ? (<>
           <div className="row" style={{ justifyContent: "flex-end", marginBottom: 14 }}>
             {!working && <DownloadAll zipUrl={zip && zip.job_id === clipsG.items[0]?.job_id ? urls[`dl:${zip.id}`] : undefined} name={p.name.replace(/\W+/g, "_")}
               files={clipsG.items.filter((d) => urls[d.id]).map((d) => ({ url: urls[d.id], name: d.storage_path.split("/").pop() || `${d.title}.mp4` }))} />}
           </div>
           <div className="clips">
-            {clipsG.items.map((d, i) => {
+            {clipsG.items.filter((d) => !skippedFile("short", d.title)).map((d, i) => {
               const cap = postCaps[clipNo(d.title)]?.text;
+              const sm = shortsMeta.find((x) => x.file === d.storage_path.split("/").pop());
               return (
                 <div className="clip" key={d.id}>
                   {urls[d.id] ? <LazyVideo src={urls[d.id]} /> : <div className="ph" />}
                   <div style={{ fontWeight: 600, marginTop: 12 }}>{clipTitle(d.title, i)}</div>
+                  <Score score={sm?.score} reasons={sm?.reasons} why={sm?.why} />
                   <div className="acts">
                     {cap ? <CopyButton text={cap} label="Copy caption" /> : <span />}
                     {urls[`dl:${d.id}`] && <a className="btn raised" href={urls[`dl:${d.id}`]} aria-label={`Download ${clipTitle(d.title, i)}`}><Icon name="download" size={18} /></a>}
@@ -626,7 +644,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         {curT === "viral" && (viralG ? (<>
           <p className="muted" style={{ marginTop: 0 }}>Extra clips built around hook formats that are breaking out on TikTok and Instagram right now. Each one opens on a moment that pays off its hook.</p>
           <div className="clips">
-            {viralG.items.map((d, i) => {
+            {viralG.items.filter((d) => !skippedFile("viral", d.title)).map((d, i) => {
               const m = viralMeta.find((x) => x.file === d.storage_path.split("/").pop());
               return (
                 <div className="clip" key={d.id}>
@@ -634,6 +652,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
                   {m?.format && <div style={{ marginTop: 12 }}><span className="pill" style={{ color: "var(--green)", borderColor: "rgba(52,211,153,.35)" }}>{m.format}</span></div>}
                   <div style={{ fontWeight: 600, marginTop: 8 }}>{m?.hook ?? clipTitle(d.title.replace(/^Viral\d+_?/i, ""), i)}</div>
                   {m?.why && <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>{m.why}</div>}
+                  <Score score={(m as Meta | undefined)?.score} reasons={(m as Meta | undefined)?.reasons} />
                   <div className="acts">
                     {m?.caption ? <CopyButton text={m.caption} label="Copy caption" /> : <span />}
                     {urls[`dl:${d.id}`] && <a className="btn raised" href={urls[`dl:${d.id}`]} aria-label={`Download viral clip ${i + 1}`}><Icon name="download" size={18} /></a>}
@@ -652,6 +671,19 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         ) : <p className="muted">{working ? "The trailer is made after the episode." : "No trailer in this edit."}</p>)}
 
         {curT === "youtube" && (<>
+        {thumbs.length > 0 && (
+          <div className="card" style={{ marginBottom: 16 }}>
+            <strong>Thumbnails</strong> <span className="dim" style={{ fontSize: 13 }}>· 1280×720, ready to upload</span>
+            <div className="thumbs">
+              {thumbs.map((d) => (
+                <div key={d.id}>
+                  {urls[d.id] ? <img src={urls[d.id]} alt={d.title.replace(/_/g, " ")} /> : <div className="ph" style={{ aspectRatio: "16/9" }} />}
+                  {urls[`dl:${d.id}`] && <a className="btn ghost" style={{ marginTop: 8 }} href={urls[`dl:${d.id}`]}><Icon name="download" size={16} />Download</a>}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         {yt && (
           <div className="card">
             <strong>YouTube</strong>

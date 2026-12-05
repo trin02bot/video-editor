@@ -8,15 +8,16 @@ import Icon from "@/components/Icon";
 import Processing from "@/components/Processing";
 import TranscriptEditor, { type Word } from "@/components/TranscriptEditor";
 import { type Tag } from "@/components/VideoEditor";
-import CapEditor from "@/components/CapEditor";
+import CapEditor, { type Pick } from "@/components/CapEditor";
 import LowerThirds, { type LTStyle } from "@/components/LowerThirds";
-import { settingsSnapshot } from "@/lib/guide";
+import { lastEditSnapshot, settingsSnapshot } from "@/lib/guide";
 
 /** Full-screen editing for a finished episode: cuts on the video or the transcript, name tags, tag style. */
 export default function EditPage({ params }: { params: { id: string } }) {
   const uid = useAuth();
   const [p, setP] = useState<Project | null>(null);
   const [people, setPeople] = useState<Person[]>([]);
+  const [seekTo, setSeekTo] = useState<{ t: number; n: number } | undefined>(undefined);
   const [cams, setCams] = useState<Camera[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [episode, setEpisode] = useState<Deliverable | null>(null);
@@ -105,7 +106,9 @@ export default function EditPage({ params }: { params: { id: string } }) {
 
   // changes not in the rendered video yet: deleted parts still visible in it, or edited name tags
   const pendingCuts = tl ? p.removals.filter((r) => r.start != null && r.end != null && tl.keep.some(([a, b]) => r.end! > a / tl.fps + 0.05 && r.start! < b / tl.fps - 0.05)).length : 0;
-  const changes = pendingCuts + (dirty && !pendingCuts ? 1 : 0);
+  const snap = lastEditSnapshot(jobs);
+  const unapplied = !!snap && snap !== settingsSnapshot(p, cams, people);
+  const changes = pendingCuts + ((dirty || unapplied) && !pendingCuts ? 1 : 0);
   const canRender = mapped && !gone && !working;
 
   return (
@@ -132,7 +135,9 @@ export default function EditPage({ params }: { params: { id: string } }) {
       <div style={{ marginTop: 18 }}>
         {ready ? (
           <CapEditor src={src} keep={tl!.keep} fps={tl!.fps} shots={tl!.shots} storageKey={`${p.id}:${episode!.job_id}`}
-            removals={p.removals} onRemovals={(r) => saveProject({ removals: r })} disabled={gone}
+            removals={p.removals} onRemovals={(r) => saveProject({ removals: r })} disabled={gone} seekTo={seekTo}
+            cameras={video.map((c) => c.label)} picks={(p.outputs?.camera_overrides ?? []) as Pick[]}
+            onPicks={(picks) => saveProject({ outputs: { ...p.outputs, camera_overrides: picks } })}
             onExportPart={exportPart} people={people}
             tagStyle={{ accent: kit?.accent, ...(kit?.lower_thirds ?? {}), ...(lt as LTStyle) }}
             tags={lt.manual ? (lt.tags ?? []) : tl!.tags}
@@ -162,11 +167,12 @@ export default function EditPage({ params }: { params: { id: string } }) {
         </div>
       )}
 
-      <details className="card" style={{ marginTop: 18 }}>
-        <summary style={{ cursor: "pointer", fontWeight: 600 }}>Find a moment by what was said</summary>
+      <details className="card" style={{ marginTop: 18 }} open>
+        <summary style={{ cursor: "pointer", fontWeight: 600 }}>Edit by text <span className="dim" style={{ fontWeight: 400, fontSize: 13 }}>· select words to cut them, remove “um”s in one click</span></summary>
         <div style={{ marginTop: 14 }}>
           {words && words.length
-            ? <TranscriptEditor words={words} people={people} removals={p.removals} disabled={gone} onChange={(r) => saveProject({ removals: r })} />
+            ? <TranscriptEditor words={words} people={people} removals={p.removals} disabled={gone} onChange={(r) => saveProject({ removals: r })}
+                onSeek={ready ? (t) => setSeekTo({ t, n: Date.now() }) : undefined} />
             : <p className="muted" style={{ margin: 0 }}>The transcript appears here after the first edit.</p>}
         </div>
       </details>

@@ -6,6 +6,7 @@ import type { Person, Removal } from "@/lib/types";
 import type { Tag } from "@/components/VideoEditor";
 
 type Keep = [number, number][];
+export type Pick = { start: number; end: number; cam: string };
 type Sel = { kind: "seg"; a: number; b: number } | { kind: "tag"; i: number } | null;
 
 const tc = (t: number) => {
@@ -26,7 +27,9 @@ function toFinal(m: number, keep: Keep, fps: number) {
 
 /** CapCut-style editor: preview, a scrolling timeline under a fixed playhead (video + name-tag tracks),
  *  and a toolbar: Split, Delete, Add name tag, Undo. Deleted parts are skipped in the preview right away. */
-export default function CapEditor({ src, keep, fps, shots, removals, onRemovals, tags, onTags, people, tagStyle, onExportPart, disabled, storageKey }: {
+export default function CapEditor({ src, keep, fps, shots, removals, onRemovals, tags, onTags, people, tagStyle, onExportPart, disabled, storageKey, seekTo, cameras, picks, onPicks }: {
+  cameras?: string[]; picks?: Pick[]; onPicks?: (p: Pick[]) => void;
+  seekTo?: { t: number; n: number };                              // master time to jump to (from the transcript)
   src: string; keep: Keep; fps: number; shots: [string, number][]; removals: Removal[]; onRemovals: (r: Removal[]) => void;
   tags: Tag[]; onTags: (t: Tag[]) => void; people: Person[]; disabled?: boolean; storageKey: string;
   tagStyle?: { name_color?: string; accent?: string; sub_color?: string; box?: string; box_opacity?: number };
@@ -95,6 +98,8 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
     id = requestAnimationFrame(loop); return () => cancelAnimationFrame(id);
   }, [playing, pps]);
 
+  useEffect(() => { if (!seekTo) return; const f = toFinal(seekTo.t, keep, fps); if (f != null) { seek(f); v.current?.play(); preview.current?.scrollIntoView({ behavior: "smooth", block: "center" }); } // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seekTo]);
   const seek = (x: number) => { const el = v.current; if (!el) return; el.currentTime = Math.max(0, Math.min(dur || x, x)); setT(el.currentTime); if (scroller.current) scroller.current.scrollLeft = el.currentTime * pps; };
   const onScroll = () => {
     if (!userScroll.current || !scroller.current || !v.current) return;
@@ -279,6 +284,9 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
                       <i key={k} style={{ left: (Math.max(q.a, s.a) - s.a) * pps, width: (Math.min(q.b, s.b) - Math.max(q.a, s.a)) * pps, background: camColor[q.c] }} />
                     ))}
                     {(s.b - s.a) * pps > 70 && <b>{gone ? "Deleted" : short(s.b - s.a)}</b>}
+                    {!gone && (() => { const ma = toMaster(s.a, keep, fps), mb = toMaster(s.b, keep, fps);
+                      const c = (picks ?? []).find((q) => q.start < mb - 0.05 && q.end > ma + 0.05)?.cam;
+                      return c ? <span className="cap-cam-badge" title={`Camera ${c} (shows after Export)`}>Cam {c}</span> : null; })()}
                   </div>
                 );
               })}
@@ -319,6 +327,17 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
         </>)}
         {selSeg && (<>
           <span className="what">Part {short(selSeg.a)}–{short(selSeg.b)} <span className="dim">({short(selSeg.b - selSeg.a)})</span></span>
+          {cameras && cameras.length > 1 && onPicks && !isRemoved(selSeg.a, selSeg.b) && (() => {
+            const ma = +toMaster(selSeg.a, keep, fps).toFixed(3), mb = +toMaster(selSeg.b, keep, fps).toFixed(3);
+            const cur = (picks ?? []).find((q) => q.start < mb - 0.05 && q.end > ma + 0.05)?.cam ?? "";
+            const set = (cam: string) => { remember(); onPicks([...(picks ?? []).filter((q) => !(q.start < mb && q.end > ma)), ...(cam ? [{ start: ma, end: mb, cam }] : [])]); };
+            return (
+              <span className="cap-cams" role="group" aria-label="Camera for this part">
+                <span className="dim">Camera</span>
+                {["", ...cameras].map((c) => <button key={c || "auto"} className={cur === c ? "on" : ""} disabled={disabled} onClick={() => set(c)}>{c || "Auto"}</button>)}
+              </span>
+            );
+          })()}
           {isRemoved(selSeg.a, selSeg.b)
             ? <button className="tool" disabled={disabled} onClick={() => restoreSeg(selSeg.a, selSeg.b)}><Icon name="undo" size={22} /><span>Restore</span></button>
             : <button className="tool danger-tool" disabled={disabled} onClick={() => deleteSeg(selSeg.a, selSeg.b)}><Icon name="trash" size={22} /><span>Delete</span></button>}

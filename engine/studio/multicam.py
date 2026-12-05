@@ -39,7 +39,8 @@ def snap(gaps: np.ndarray, t: float, win: float = 0.6, prefer_sentence: bool = F
 
 def removal_ranges(proj: Project, segs) -> list[tuple[float, float]]:
     """Resolve configured removals to master-time ranges placed in silences."""
-    ws = [w for s in segs for w in s["words"]]
+    from .transcribe import is_filler
+    ws = [w for s in segs for w in s["words"] if not is_filler(w[2])]
     norm = lambda s: re.sub(r"[^a-z0-9' ]", "", s.lower()).split()
     toks = [norm(w[2])[0] if norm(w[2]) else "" for w in ws]
 
@@ -163,6 +164,50 @@ def build(proj: Project, fc: dict, path: np.ndarray, segs, sync: dict, log=print
     L = [(s["k1"] - s["k0"]) / FPS for s in edl]
     log(f"multicam: {len(edl)} shots, mean {np.mean(L):.1f}s, max {max(L):.1f}s")
     return edl
+
+
+def override(proj: Project, fc: dict, edl: list[dict], picks: list[dict], sync, log=print) -> list[dict]:
+    """The user's camera choices: over each picked range, show that camera (its best framing for whoever is talking)."""
+    if not picks:
+        return edl
+    out = [dict(s) for s in edl]
+    for p in sorted(picks, key=lambda p: float(p.get("start", 0))):
+        cam = str(p.get("cam") or ""); ka, kb = int(round(float(p.get("start", 0)) * FPS)), int(round(float(p.get("end", 0)) * FPS))
+        if not cam or kb - ka < 2 or cam not in [c.id for c in proj.cameras]:
+            continue
+        nxt = []
+        for s in out:
+            x, y = max(s["k0"], ka), min(s["k1"], kb)
+            if y <= x:
+                nxt.append(s); continue
+            if s["k0"] < x:
+                nxt.append({**s, "k1": x})
+            on = [a for a in proj.edit.angles if a.split(":")[0] == cam]
+            spk = s.get("speaker") or ""
+            pref = [a for a in on if a.endswith(f":single:{spk}")] + [a for a in on if ":two:" in a and spk in a.split(":")[2].split("+")] \
+                + [a for a in on if a.endswith(":wide")] + on + [f"{cam}:wide"]
+            t0, t1 = x / FPS, y / FPS; got = None
+            if file_at(sync, cam, t0, t1):
+                for a in dict.fromkeys(pref):
+                    cr = framing.crop(proj, fc, a, t0, t1)
+                    if cr:
+                        got = (a, cr); break
+            nxt.append({**s, "k0": x, "k1": y, **({"shot": got[0], "crop": got[1]} if got else {})})
+            if not got:
+                log(f"camera pick: camera {cam} has no usable footage at {t0:.1f}-{t1:.1f}s - kept the automatic shot")
+            if y < s["k1"]:
+                nxt.append({**s, "k0": y})
+        out = nxt
+    merged = []
+    for s in out:                                        # neighbours that are now the same shot become one
+        if merged and merged[-1]["shot"] == s["shot"] and merged[-1]["crop"] == s["crop"] and merged[-1]["k1"] == s["k0"]:
+            merged[-1]["k1"] = s["k1"]; merged[-1]["t1"] = s["k1"] / FPS
+        else:
+            merged.append(s)
+    for s in merged:
+        s["t0"], s["t1"] = s["k0"] / FPS, s["k1"] / FPS
+    log(f"camera picks: {len(picks)} applied")
+    return merged
 
 
 def apply_removals(proj: Project, fc: dict, edl: list[dict], removals, sync) -> tuple[list[dict], list[tuple[int, int]]]:

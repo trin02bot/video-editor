@@ -240,3 +240,13 @@ details.dl-menu > summary { list-style: none; } details.dl-menu > summary::-webk
 .cap-tagpos.on{outline:2px dashed #FFD166}
 .cap-tagband{position:absolute;left:0;right:0;top:74%;height:20%;z-index:2;border-top:1px dashed transparent;border-bottom:1px dashed transparent}
 .cap-preview:hover .cap-tagband{border-color:rgba(255,209,102,.5);background:rgba(255,209,102,.05)}
+.cap-cams{display:inline-flex;align-items:center;gap:4px;padding:4px 6px;border:1px solid var(--line);border-radius:10px}
+.cap-cams .dim{font-size:12px;margin-right:4px}
+.cap-cams button{min-height:30px;padding:4px 10px;font-size:13px;background:transparent;border:1px solid transparent;color:var(--text)}
+.cap-cams button.on{background:#3B8BFF;color:#fff}
+.cap-cam-badge{position:absolute;right:4px;top:3px;font:600 10px/1 var(--f-body,inherit);background:rgba(0,0,0,.55);color:#FFD166;padding:2px 5px;border-radius:4px;pointer-events:none}
+.capstyles{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:10px}
+.capstyles button{display:flex;flex-direction:column;gap:6px;padding:6px;background:var(--surface,#0D1118);border:1px solid var(--line);border-radius:12px;color:var(--text);min-height:0}
+.capstyles button.on{border-color:#3B8BFF;box-shadow:0 0 0 2px rgba(59,139,255,.35)}
+.capstyles .phone{height:96px;border-radius:8px;display:grid;place-items:end center;padding-bottom:22px;background:linear-gradient(180deg,#3a4250,#1b2029);text-align:center}
+.capstyles .lbl{font-size:13px;font-weight:600}

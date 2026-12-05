@@ -212,16 +212,26 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
         <video ref={v} playsInline preload="metadata" src={src} style={{ width: "100%", aspectRatio: "16 / 9", display: "block", background: "#000" }} />
         {tagShown && (() => {
           const live = tagPos && tagPos.i === tagShown.i ? tagPos : null; const p = spot(tagShown.g);
+          const known = p.custom || tagShown.g.px != null;     // older renders don't say where the tag landed: grab anywhere along its band
           const x = live ? live.x : p.x, y = live ? live.y : p.y;
-          const visible = !!live || p.custom;        // otherwise the tag is already burned into the video: drag a clear handle over it
-          return (
-            <div title="Drag to move this name tag" onClick={(e) => e.stopPropagation()}
-              onPointerDown={(e) => startTagPos(e, tagShown.i, x, y)} onPointerMove={moveTagPos} onPointerUp={endTagPos} onPointerCancel={endTagPos}
-              className={`cap-tagpos${sel?.kind === "tag" && sel.i === tagShown.i ? " on" : ""}`}
-              style={{ position: "absolute", left: `${x * 100}%`, top: `${y * 100}%`, touchAction: "none", cursor: live ? "grabbing" : "grab" }}>
-              <div style={{ opacity: visible ? 1 : 0 }}><TagMock name={tagShown.g.name} sub={tagShown.g.title} st={tagStyle ?? {}} frameW={pw} /></div>
-            </div>
-          );
+          const on = sel?.kind === "tag" && sel.i === tagShown.i;
+          const handlers = { onClick: (e: React.MouseEvent) => e.stopPropagation(), onPointerMove: moveTagPos, onPointerUp: endTagPos, onPointerCancel: endTagPos };
+          return (<>
+            {known ? (
+              <div title="Drag to move this name tag" {...handlers} onPointerDown={(e) => startTagPos(e, tagShown.i, x, y)}
+                className={`cap-tagpos${on ? " on" : ""}`} style={{ position: "absolute", left: `${x * 100}%`, top: `${y * 100}%`, touchAction: "none", cursor: live ? "grabbing" : "grab" }}>
+                <div style={{ opacity: live || p.custom ? 1 : 0 }}><TagMock name={tagShown.g.name} sub={tagShown.g.title} st={tagStyle ?? {}} frameW={pw} /></div>
+              </div>
+            ) : (<>
+              <div title="Drag the name tag to move it" {...handlers} className="cap-tagband" style={{ touchAction: "none", cursor: live ? "grabbing" : "grab" }}
+                onPointerDown={(e) => { if (!preview.current) return; const r = preview.current.getBoundingClientRect();
+                  e.stopPropagation(); v.current?.pause(); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                  dragTagPos.current = { dx: 0.06 * r.width, dy: 0.02 * r.height, moved: false };
+                  setTagPos({ i: tagShown.i, x: Math.max(0, (e.clientX - r.left) / r.width - 0.06), y: Math.max(0, (e.clientY - r.top) / r.height - 0.02) }); }} />
+              {live && <div className="cap-tagpos on" style={{ position: "absolute", left: `${x * 100}%`, top: `${y * 100}%`, pointerEvents: "none" }}>
+                <TagMock name={tagShown.g.name} sub={tagShown.g.title} st={tagStyle ?? {}} frameW={pw} /></div>}
+            </>)}
+          </>);
         })()}
         </div>
         {tagPos && <div className="cap-flag" style={{ background: "rgba(255,209,102,.92)", color: "#111" }}>Let go to drop the name tag here</div>}

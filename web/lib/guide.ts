@@ -18,6 +18,23 @@ export function friendlyError(job: Job | null | undefined): string | null {
   return "Something went wrong while editing this episode. Try again; if it happens twice, we'll take a look.";
 }
 
+export type Fix = { text: string; sub?: string; label: string; action: "retry" | "resync" | "mainaudio" | "faces" | "uploads" };
+/** A failed job in plain English, with the one action most likely to fix it. */
+export function errorFix(job: Job): Fix {
+  const e = (job.error ?? "").trim(), stage = job.stage ?? "";
+  const plain = friendlyError(job) ?? "Something went wrong while editing this episode.";
+  const generic = /^Something went wrong while editing/.test(plain);
+  if (/Footage link problem|raw footage .* was deleted|PLAN_LIMIT|Preview (start|window)|phrase not found/i.test(e)) return { text: plain, label: "Try again", action: "retry" };
+  if (/couldn't be read|reading (audio recording|Camera)/.test(plain)) return { text: plain, label: "Replace the file", action: "uploads" };
+  if (!generic) return { text: plain, label: "Try again", action: "retry" };
+  if (stage === "sync") return { text: "We couldn't line up the cameras and the sound.", sub: "This usually happens when a recording starts much later than the others or has long silence. Re-syncing tries again from scratch.", label: "Re-sync audio", action: "resync" };
+  if (stage === "audio") return { text: "Cleaning up the sound didn't work.", sub: "Picking a different main mic (the one that heard everyone clearly) usually fixes it.", label: "Pick a different main mic", action: "mainaudio" };
+  if (stage === "faces" || stage === "speakers") return { text: "We couldn't tell who was talking.", sub: "Check that each face is matched to the right person, then run the edit again.", label: "Check faces", action: "faces" };
+  if (/out of memory|killed|timed? ?out|Timeout|SIGKILL|exit code -9/i.test(e)) return { text: "The edit machine stopped before it finished.", sub: "Everything already made is kept, so trying again picks up where it stopped.", label: "Try again", action: "retry" };
+  if (["episode", "parts", "trailer", "shorts", "post_captions", "color"].includes(stage)) return { text: "Rendering stopped partway.", sub: "Finished pieces are kept, so trying again continues from where it stopped.", label: "Try again", action: "retry" };
+  return { text: plain, sub: "Trying again fixes most hiccups. If it fails twice, we'll take a look.", label: "Try again", action: "retry" };
+}
+
 /** Everything that changes the edit, so we can tell when the video is out of date. */
 export function settingsSnapshot(p: Project, cams: Camera[], people: Person[]) {
   const o = { ...(p.outputs ?? {}) } as Record<string, unknown>;

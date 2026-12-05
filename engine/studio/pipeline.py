@@ -152,11 +152,32 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
             else:
                 shots.append([cam, n])
         tf.write_text(json.dumps({"fps": FPS, "keep": keep, "tags": titles.describe(tags, keep), "shots": shots})); S.output("timeline", str(tf))
+    out = {}
+    if proj.limit is None and want("episode") and proj.outputs.full_episode and not (proj.out_dir / f"{proj.name}.mp4").exists():
+        try:                                          # first look: a quick low-res cut, minutes after the edit is decided
+            S.log("first look: making a quick low-res rough cut while the full-quality episode renders")
+            rd = proj.work_dir / "rough"; rd.mkdir(exist_ok=True)
+            files = render.render_segments(proj, sy, {}, edl_tl, rd / "seg", 640, 360)
+            rf = render.mux(render.concat(files, rd / "video.mp4"), audio.timeline(audio.master48(proj), keep, rd / "audio.wav"),
+                            proj.out_dir / f"{proj.name}_FirstLook.mp4")
+            out["rough"] = str(rf); S.output("rough", str(rf))
+        except Exception as e:
+            S.log(f"first look: skipped ({str(e).splitlines()[0][:160]})")
+    if want("transcript") and (proj.outputs.transcript or proj.outputs.srt):     # words are final once the edit is: deliver them now
+        if proj.outputs.transcript:
+            out["transcript"] = str(deliver.transcript(proj, tw, proj.out_dir / f"{proj.name}_Transcript.txt"))
+        if proj.outputs.srt:
+            out["srt"] = str(deliver.srt(tw, proj.out_dir / f"{proj.name}_Captions.srt"))
+        S.output("transcript", out.get("transcript")); S.output("srt", out.get("srt"))
+        if proj.outputs.youtube:
+            try:
+                out["youtube"] = str(deliver.youtube(proj, tw, proj.out_dir / f"{proj.name}_YouTube.txt")); S.output("youtube", out["youtube"])
+            except Exception as e:
+                S.log(f"youtube: skipped ({str(e).splitlines()[0][:160]})")
     S.stage("color"); gains = render.color_match(proj, sy, S.log); render.grade(proj, sy, gains, S.log)
     S.stage("audio"); final_master = audio.level(proj, path, segs, S.log, src=audio.mix_cameras(proj, sy, path, segs, S.log))
     ep_dir = proj.work_dir / "episode"; ep_dir.mkdir(exist_ok=True)
     tl_audio = audio.timeline(final_master, keep, ep_dir / "audio.wav")
-    out = {}
     if want("episode") and proj.outputs.full_episode:
         S.stage("episode")
         edl_r = titles.attach(proj, edl_tl, tags, W, Hh, S.log, fc)
@@ -176,18 +197,6 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
             pdir = proj.out_dir / "parts"; pdir.mkdir(exist_ok=True)
             out["parts"] = [str(p) for p in render.parts(proj, edl_tl, video, tl_audio, pdir, proj.outputs.parts_max_seconds)]
             S.output("parts", out["parts"])
-    if want("transcript") and (proj.outputs.transcript or proj.outputs.srt):
-        S.stage("transcript")
-        if proj.outputs.transcript:
-            out["transcript"] = str(deliver.transcript(proj, tw, proj.out_dir / f"{proj.name}_Transcript.txt"))
-        if proj.outputs.srt:
-            out["srt"] = str(deliver.srt(tw, proj.out_dir / f"{proj.name}_Captions.srt"))
-        S.output("transcript", out.get("transcript"))
-        if proj.outputs.youtube:
-            try:
-                out["youtube"] = str(deliver.youtube(proj, tw, proj.out_dir / f"{proj.name}_YouTube.txt")); S.output("youtube", out["youtube"])
-            except Exception as e:
-                S.log(f"youtube: skipped ({str(e).splitlines()[0][:160]})")
     if want("trailer") and proj.outputs.trailer:
         S.stage("trailer")
         try:

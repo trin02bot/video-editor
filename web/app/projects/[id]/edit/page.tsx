@@ -86,7 +86,7 @@ export default function EditPage({ params }: { params: { id: string } }) {
   const ready = !!(episode && src && tl && tl.job === episode.job_id);
 
   async function saveProject(patch: Partial<Project>) {
-    setP({ ...p!, ...patch }); setDirty(true);
+    setP((cur) => ({ ...cur!, ...patch })); setDirty(true);       // functional: back-to-back saves (undo) must not overwrite each other
     await supabase.from("projects").update(patch).eq("id", p!.id);
     setSaved("Saved"); setTimeout(() => setSaved(""), 1500);
   }

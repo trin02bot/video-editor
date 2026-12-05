@@ -64,8 +64,184 @@ def _snap(b, words, db100):
     return int(np.floor(a * FPS)), int(np.ceil(e * FPS)), ws
 
 
-def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removals, log=print) -> Path | None:
+# Trailer looks. Each has a default caption style; any caption style can be paired with any look.
+STYLES = {
+    "cinematic":   {"label": "Cinematic",   "captions": "keyword",  "leaks": "soft",  "push": "in",    "dip": False, "bars": False, "grain": 0,
+                    "grade": ""},
+    "hype":        {"label": "Hype",        "captions": "impact",   "leaks": "burst", "push": "punch", "dip": False, "bars": False, "grain": 0,
+                    "grade": "eq=contrast=1.08:saturation=1.18,"},
+    "documentary": {"label": "Documentary", "captions": "subtitle", "leaks": "drift", "push": "slow",  "dip": True,  "bars": True,  "grain": 9,
+                    "grade": "eq=saturation=0.84:contrast=1.05,colorbalance=rs=0.04:gs=0.01:bs=-0.05,"},
+    "clean":       {"label": "Clean",       "captions": "minimal",  "leaks": "none",  "push": "in",    "dip": False, "bars": False, "grain": 0,
+                    "grade": ""},
+}
+CAPTIONS = {"keyword": "Keyword (bold + serif + color word)", "impact": "Impact (one big word at a time)",
+            "subtitle": "Subtitle (full line, elegant)", "minimal": "Minimal (small lower line)"}
+BAR = 138                                                # 2.39:1 letterbox on 1080p
+
+
+def _wrap2(txt: str, font: str, size: int, maxw: int) -> list[str]:
+    f = ImageFont.truetype(font, size); words = txt.split(); lines, cur = [], ""
+    for w in words:
+        t = f"{cur} {w}".strip()
+        if f.getlength(t) <= maxw or not cur:
+            cur = t
+        else:
+            lines.append(cur); cur = w
+    lines.append(cur)
+    if len(lines) > 2:                                   # keep it to two lines: shrink until it fits
+        return _wrap2(txt, font, size - 4, maxw) if size > 30 else lines[:2]
+    return lines
+
+
+def _captions(kind: str, b: dict, ws: list, t0: float, t1: float, mode: str, accent: str, alert: str, bars: bool, when) -> list[str]:
+    """drawtext filters for one bite in the chosen caption style."""
+    from .transcribe import is_filler
+    fade = lambda ta, d=0.14: f"if(lt(t\\,{ta:.2f})\\,0\\,min(1\\,(t-{ta:.2f})/{d}))"
+    lead, serif, big = b.get("lead", "").strip(), b.get("serif", "").strip(), b.get("big", "").strip().upper()
+    sh = "shadowcolor=black@0.55:shadowx=0:shadowy=4"
+    if kind == "impact":                                 # one big word at a time, the key word in the show color
+        spoken = [(a, e, re.sub(r"[^\w'’-]", "", w).upper()) for a, e, w in ws if not is_filler(w) and re.sub(r"[^\w]", "", w)]
+        out = []
+        for i, (a, e, w) in enumerate(spoken):
+            s0 = max(0.0, a - t0); s1 = (spoken[i + 1][0] - t0) if i + 1 < len(spoken) else (t1 - t0)
+            col = (alert if w in ("WRONG", "NO", "NEVER") else accent) if big and _norm(w) == _norm(big) else "white"
+            size = _fit(w, SANS, 150 if col == "white" else 176, 1600)
+            out.append(f"drawtext=fontfile={SANS}:text='{_esc(w)}':fontsize={size}:fontcolor={col}:x=(w-tw)/2:y=(h-th)/2+230"
+                       f":borderw=7:bordercolor=black@0.75:enable='between(t\\,{s0:.3f}\\,{s1:.3f})'")
+        return out
+    if kind == "subtitle":                               # the whole line, elegant serif, like a film subtitle
+        text = " ".join(w for _, _, w in ws if not is_filler(w)).strip()
+        if not text:
+            return []
+        lines = _wrap2(text, SERIF, 50, 1500); lh = 58
+        y0 = (1080 - BAR - 40 if bars else 1080 - 120) - lh * len(lines)       # just above the letterbox bar
+        return [f"drawtext=fontfile={SERIF}:text='{_esc(ln)}':fontsize=50:fontcolor=white@0.96:x=(w-tw)/2:y={y0 + k * lh}:alpha='{fade(0.05, 0.3)}':{sh}"
+                for k, ln in enumerate(lines)]
+    if kind == "minimal":                                # one quiet lower line with a color bar
+        text = (lead or " ".join(w for _, _, w in ws[:7] if not is_filler(w))).strip()
+        if not text:
+            return []
+        size = _fit(text, SEMI, 46, 1400); y = 1080 - (BAR + 70 if bars else 190)
+        return [f"drawbox=x=96:y={y - 6}:w=6:h={size + 14}:color={accent}:t=fill:enable='gte(t\\,0.1)'",
+                f"drawtext=fontfile={SEMI}:text='{_esc(text)}':fontsize={size}:fontcolor=white:x=120:y={y}:alpha='{fade(0.1, 0.25)}':{sh}"]
+    # keyword (the original look): bold lead + serif + one big accent word, beside the speaker or lower third
+    items = []
+    col = mode in ("left", "right"); maxw = 780 if col else 1700
+    y = 300 if col else (700 if serif else 760)
+    if bars and not col:
+        y -= 40
+    if lead:
+        s1 = _fit(lead.upper(), SANS2, 58, maxw); items.append((lead.upper(), SANS2, s1, "white", y, when(lead, 0.05))); y += int(s1 * 1.15)
+    if col:
+        if big:
+            s3 = _fit(big, SANS, 170, maxw); items.append((big, SANS, s3, alert if big in ("WRONG", "NO", "NEVER") else accent, y, when(big, 0.6))); y += int(s3 * 1.1)
+        if serif:
+            s2 = _fit(serif, SERIF, 68, maxw); items.append((serif, SERIF, s2, "white", y + 10, when(serif, 0.4)))
+    else:
+        if serif:
+            s2 = _fit(serif, SERIF, 66, maxw); items.append((serif, SERIF, s2, "white", y, when(serif, 0.4))); y += int(s2 * 1.0)
+        if big:
+            s3 = _fit(big, SANS, 165, maxw); items.append((big, SANS, s3, accent, y, when(big, 0.6)))
+    xe = {"left": "110", "right": "w-tw-110"}.get(mode, "(w-tw)/2")
+    return [f"drawtext=fontfile={font}:text='{_esc(txt)}':fontsize={size}:fontcolor={colr}:x={xe}:y={yy}:alpha='{fade(ta)}':{sh}"
+            for (txt, font, size, colr, yy, ta) in items]
+
+
+def light_leaks(out: Path, dur: float, cuts: list[float], mode: str, seed: int = 7) -> Path:
+    """Organic light leaks, generated (no stock footage): soft warm blobs drifting across the frame, flaring at cuts.
+    Screen-blended over the trailer, so black = no effect."""
+    import subprocess
+    W, H = 320, 180; n = int(round(dur * FPS)); rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32); xx /= W; yy /= H
+    cols = np.array([[255, 138, 61], [255, 61, 127], [255, 210, 122], [255, 96, 48]], np.float32) / 255
+    blobs = [(rng.uniform(-0.2, 1.2), rng.uniform(-0.2, 1.2), rng.uniform(0.25, 0.55), rng.uniform(0.05, 0.16), rng.uniform(0, 6.3), cols[i % 4])
+             for i in range(4)]
+    base, burst, width, flash = {"soft": (0.10, 0.50, 0.40, 0.0), "drift": (0.24, 0.35, 0.70, 0.0), "burst": (0.04, 0.85, 0.22, 0.9)}[mode]
+    cuts = np.array(cuts or [], np.float32)
+    proc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
+                             "-vf", "scale=1920:1080:flags=bicubic,gblur=sigma=6", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
+                             "-pix_fmt", "yuv420p", str(out)], stdin=subprocess.PIPE)
+    for k in range(n):
+        t = k / FPS
+        near = float(np.exp(-((t - cuts) ** 2) / (2 * width ** 2)).max()) if len(cuts) else 0.0
+        env = base * (0.75 + 0.25 * np.sin(t * 0.9 + 1.3)) + burst * near
+        img = np.zeros((H, W, 3), np.float32)
+        for (x0, y0, r, sp, ph, c) in blobs:
+            cx = x0 + 0.35 * np.sin(t * sp * 2 + ph); cy = y0 + 0.25 * np.cos(t * sp * 1.6 + ph * 0.7)
+            g = np.exp(-(((xx - cx) * 1.6) ** 2 + (yy - cy) ** 2) / (2 * r * r))
+            img += g[:, :, None] * c[None, None, :]
+        img *= env
+        if flash and len(cuts):                           # hype: a 2-frame white flash on each cut
+            d = np.abs(t - cuts).min()
+            if d < 2.5 / FPS:
+                img += flash * (1 - d / (2.5 / FPS))
+        proc.stdin.write((np.clip(img, 0, 1) * 255).astype(np.uint8).tobytes())
+    proc.stdin.close(); proc.wait()
+    return out
+
+
+def _bite(base: Path, out: Path, nfr: int, st: dict, caps: str, b: dict, ws: list, t0: float, t1: float, mode: str,
+          accent: str, alert: str, first: bool, tmp: Path, log=print) -> Path:
+    """One trailer line in a look: push-in/punch, grade, captions, dips. Falls back to the clean shot on failure."""
+    def when(text, frac):
+        q = [_norm(t) for t in text.split()][:1]
+        for a, _, w in ws:
+            if q and _norm(w) == q[0]:
+                return max(0.0, a - t0 - 0.05)
+        return frac * (t1 - t0)
+    z = {"in": f"1+0.07*on/{nfr}", "slow": f"1+0.04*on/{nfr}",
+         "punch": f"if(lt(on\\,8)\\,1.12-0.015*on\\,1+0.025*(on-8)/{nfr})"}[st["push"]]
+    f = f"scale=3840:2160:flags=lanczos,zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps=30,{st['grade']}"
+    dt = _captions(caps, b, ws, t0, t1, mode, accent, alert, st["bars"], when)
+    if st["dip"]:
+        dt += ["fade=t=in:st=0:d=0.3", f"fade=t=out:st={max(0, nfr / FPS - 0.35):.2f}:d=0.35"]
+    elif first:
+        dt.append("fade=t=in:st=0:d=0.45")
+    gmode = mode if caps == "keyword" else ("bottom" if caps == "minimal" else None)
+    if gmode:
+        grad = tmp / f"grad_{gmode}.png"; _gradient(grad, gmode)
+        fc_ = f"[0:v]{f}null[b0];movie={grad}[g];[b0][g]overlay=0:0:format=auto,{','.join(dt + ['format=yuv420p'])}[v]"
+    else:
+        fc_ = f"[0:v]{f}{','.join(dt + ['format=yuv420p'])}[v]"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(base), "-filter_complex", fc_, "-map", "[v]", "-frames:v", str(nfr)] + render.ENC + [str(out)]
+    for attempt in (cmd, cmd[:4] + ["-threads", "1", "-filter_threads", "1"] + cmd[4:]):
+        try:
+            run(attempt); return out
+        except Exception as e:
+            log(f"trailer: a line failed to render ({str(e).splitlines()[0][:80]}), retrying")
+    return base                                          # never lose the whole trailer: use the clean shot
+
+
+def _finish(video: Path, tmp: Path, name: str, tag: str, total: float, cuts: list[float], log=print) -> Path:
+    """Light leaks (screen-blended), letterbox and film grain over the whole trailer."""
+    st = STYLES[name]; post = []
+    if st["bars"]:
+        post.append(f"drawbox=x=0:y=0:w=iw:h={BAR}:color=black:t=fill,drawbox=x=0:y=ih-{BAR}:w=iw:h={BAR}:color=black:t=fill")
+    if st["grain"]:
+        post.append(f"noise=alls={st['grain']}:allf=t")
+    if st["leaks"] == "none" and not post:
+        return video
+    fin = tmp / f"final_{tag}.mp4"
+    # a whole-file re-encode (not part of a concat), so it can cap the bitrate: film grain would otherwise balloon the file
+    enc = [("20" if x == "17" else x) for x in render.ENC] + ["-maxrate", "18M", "-bufsize", "36M"]
+    try:
+        if st["leaks"] != "none":
+            lk = light_leaks(tmp / f"leaks_{name}.mp4", total, cuts, st["leaks"])
+            g = f"[0:v]format=gbrp[a];[1:v]format=gbrp[l];[a][l]blend=all_mode=screen:shortest=1[c];[c]{','.join(post + ['format=yuv420p'])}[v]"
+            run(["ffmpeg", "-v", "error", "-y", "-i", str(video), "-i", str(lk), "-filter_complex", g, "-map", "[v]"] + enc + [str(fin)])
+        else:
+            run(["ffmpeg", "-v", "error", "-y", "-i", str(video), "-vf", ",".join(post + ["format=yuv420p"])] + enc + [str(fin)])
+        return fin
+    except Exception as e:
+        log(f"trailer {name}: finishing pass skipped ({str(e).splitlines()[0][:80]})")
+        return video
+
+
+def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removals, log=print, looks: list[dict] | None = None) -> list[Path]:
+    """One trailer per requested look ({"style", "captions"}); bites, footage and the sound mix are shared."""
     tmp = proj.work_dir / "trailer"; tmp.mkdir(exist_ok=True)
+    looks = [x for x in (looks or proj.outputs.trailer_styles or [{"style": "cinematic"}]) if x.get("style") in STYLES] or [{"style": "cinematic"}]
     meta = tmp / "bites.json"
     if meta.exists():
         bites = json.loads(meta.read_text())
@@ -73,12 +249,12 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
         bites = llm.pick_trailer(proj, llm.transcript_lines(proj, segs, path), removals) or _fallback_bites(proj, segs, removals)
         meta.write_text(json.dumps(bites, indent=1))
     if not bites:
-        log("trailer: no usable lines"); return None
+        log("trailer: no usable lines"); return []
     words = [(w[0], w[1], w[2]) for s in segs for w in s["words"]]
     _, x16 = media.read_wav(proj.work_dir / "audio" / "master16.wav")
     n = len(x16) // 160; db100 = 10 * np.log10((x16[:n * 160].reshape(n, 160) ** 2).mean(1) + 1e-12)
     P = len(proj.people); accent, alert = _hex(proj.brand.accent), _hex(proj.brand.alert)
-    clips, starts, prev_shot, t_acc = [], [], None, 0.0
+    shots, prev_shot = [], None                          # 1) pick a shot per bite and render its clean footage once
     for i, b in enumerate(bites):
         sn = _snap(b, words, db100)
         if not sn:
@@ -97,7 +273,6 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
         if not shot:
             continue
         prev_shot = shot
-        # text placement: column opposite the face for singles, lower third otherwise
         _, kind, ppl = framing.parse(shot)
         mode = "bottom"
         if kind == "single":
@@ -105,71 +280,20 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
             W = media.probe(proj.cam(shot.split(":")[0]).files[0])["width"]
             fxc = (m[0] * W - crop[0]) / crop[2] if m is not None else 0.6
             mode = "left" if fxc >= 0.5 else "right"
-
-        def when(text, frac):
-            q = [_norm(t) for t in text.split()][:1]
-            for a, _, w in ws:
-                if q and _norm(w) == q[0]:
-                    return max(0.0, a - t0 - 0.05)
-            return frac * (t1 - t0)
-        items = []
-        lead, serif, big = b.get("lead", "").strip(), b.get("serif", "").strip(), b.get("big", "").strip().upper()
-        col = mode in ("left", "right"); maxw = 780 if col else 1700
-        y = 300 if col else (700 if serif else 760)
-        if lead:
-            s1 = _fit(lead.upper(), SANS2, 58, maxw); items.append((lead.upper(), SANS2, s1, "white", y, when(lead, 0.05))); y += int(s1 * 1.15)
-        if col:
-            if big:
-                s3 = _fit(big, SANS, 170, maxw); items.append((big, SANS, s3, alert if big in ("WRONG", "NO", "NEVER") else accent, y, when(big, 0.6))); y += int(s3 * 1.1)
-            if serif:
-                s2 = _fit(serif, SERIF, 68, maxw); items.append((serif, SERIF, s2, "white", y + 10, when(serif, 0.4)))
-        else:
-            if serif:
-                s2 = _fit(serif, SERIF, 66, maxw); items.append((serif, SERIF, s2, "white", y, when(serif, 0.4))); y += int(s2 * 1.0)
-            if big:
-                s3 = _fit(big, SANS, 165, maxw); items.append((big, SANS, s3, accent, y, when(big, 0.6)))
-        # the camera footage goes through the same proven path as the episode (GPU decode, retries, grade);
-        # titles, zoom and fades are added on top of that clean 1080p shot
-        nfr = k1 - k0
         try:
-            base = render.render_segments(proj, sync, gains, [{"k0": k0, "k1": k1, "shot": shot, "crop": crop}],
-                                          tmp / f"seg{i:02d}", 1920, 1080)[0]
+            base = render.render_segments(proj, sync, gains, [{"k0": k0, "k1": k1, "shot": shot, "crop": crop}], tmp / f"seg{i:02d}", 1920, 1080)[0]
         except Exception as e:
             log(f"trailer: bite {i + 1} dropped (footage would not render: {str(e).splitlines()[0][:80]})"); continue
-        inp = ["-i", str(base)]
-        f = (f"scale=3840:2160:flags=lanczos,"
-             f"zoompan=z='1+0.07*on/{nfr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps=30")
-        dt = []
-        for (txt, font, size, colr, yy, ta) in items:
-            xe = {"left": "110", "right": "w-tw-110"}.get(mode, "(w-tw)/2")
-            al = f"if(lt(t\\,{ta:.2f})\\,0\\,min(1\\,(t-{ta:.2f})/0.14))"
-            dt.append(f"drawtext=fontfile={font}:text='{_esc(txt)}':fontsize={size}:fontcolor={colr}:x={xe}:y={yy}:alpha='{al}':shadowcolor=black@0.55:shadowx=0:shadowy=4")
-        if not clips:
-            dt.append("fade=t=in:st=0:d=0.45")
-        grad = tmp / f"grad_{mode}.png"; _gradient(grad, mode)
-        out = tmp / f"b{i:02d}.mp4"
-        cmd = ["ffmpeg", "-v", "error", "-y"] + inp + ["-filter_complex",
-               f"[0:v]{f}[b0];movie={grad}[g];[b0][g]overlay=0:0:format=auto,{','.join(dt + ['format=yuv420p'])}[v]",
-               "-map", "[v]", "-frames:v", str(nfr)] + render.ENC + [str(out)]
-        simple = [c.replace(f,
-                            "null") if isinstance(c, str) else c for c in cmd]
-        ok = False
-        for attempt in (cmd, cmd[:4] + ["-threads", "1", "-filter_threads", "1"] + cmd[4:], simple):
-            try:                                         # ffmpeg can crash on one bite: retry simpler, then drop just that bite
-                run(attempt); ok = True; break
-            except Exception as e:
-                log(f"trailer: bite {i + 1} render failed ({str(e).splitlines()[0][:80]}), retrying")
-        if not ok:
-            log(f"trailer: bite {i + 1} dropped"); continue
-        clips.append((out, k0, k1)); starts.append(t_acc); t_acc += nfr / FPS
-    if not clips:
-        log("trailer: no lines could be rendered"); return None
-    card = title_card(proj, fc, sync, tmp)
-    render.concat([c for c, _, _ in clips] + [card], tmp / "video.mp4")
-    # voice
-    fcx = "".join(f"[0:a]atrim=start_sample={a*SR//FPS}:end_sample={b*SR//FPS},asetpts=PTS-STARTPTS,afade=t=in:d=0.03,"
-                  f"afade=t=out:st={(b-a)/FPS-0.05:.3f}:d=0.05[a{i}];" for i, (_, a, b) in enumerate(clips))
-    fcx += "".join(f"[a{i}]" for i in range(len(clips))) + f"concat=n={len(clips)}:v=0:a=1[aout]"
+        shots.append({"i": i, "b": b, "k0": k0, "k1": k1, "ws": ws, "mode": mode, "base": base})
+    if not shots:
+        log("trailer: no lines could be rendered"); return []
+    # 2) the voice + score mix, shared by every look
+    starts, t_acc = [], 0.0
+    for s in shots:
+        starts.append(t_acc); t_acc += (s["k1"] - s["k0"]) / FPS
+    fcx = "".join(f"[0:a]atrim=start_sample={s['k0']*SR//FPS}:end_sample={s['k1']*SR//FPS},asetpts=PTS-STARTPTS,afade=t=in:d=0.03,"
+                  f"afade=t=out:st={(s['k1']-s['k0'])/FPS-0.05:.3f}:d=0.05[a{i}];" for i, s in enumerate(shots))
+    fcx += "".join(f"[a{i}]" for i in range(len(shots))) + f"concat=n={len(shots)}:v=0:a=1[aout]"
     voice = tmp / "voice.wav"
     run(["ffmpeg", "-v", "error", "-y", "-i", str(final_audio), "-filter_complex", fcx, "-map", "[aout]", "-ac", "1", "-c:a", "pcm_s16le", str(voice)])
     total = t_acc + 3.0
@@ -186,10 +310,23 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
     else:
         run(["ffmpeg", "-v", "error", "-y", "-i", str(voice), "-af", f"apad=whole_dur={total:.3f},aformat=channel_layouts=stereo",
              "-c:a", "pcm_s16le", str(mix)])
-    out = proj.out_dir / f"{proj.name}_TRAILER.mp4"           # H.264 + AAC: plays in the browser and on every phone
-    render.mux(tmp / "video.mp4", mix, out)
-    log(f"trailer: {len(clips)} lines, {total:.1f}s -> {out.name}")
-    return out
+    # 3) each look: titles, motion and grade per bite, then light leaks / letterbox / grain over the whole thing
+    outs = []
+    for lk in looks:
+        name = lk["style"]; st = STYLES[name]; caps = lk.get("captions") if lk.get("captions") in CAPTIONS else st["captions"]
+        tag = f"{name}_{caps}"; clips = []
+        for j, s in enumerate(shots):
+            k0, k1, ws, mode, b = s["k0"], s["k1"], s["ws"], s["mode"], s["b"]; nfr = k1 - k0; t0, t1 = k0 / FPS, k1 / FPS
+
+            out = _bite(s["base"], tmp / f"b{s['i']:02d}_{tag}.mp4", k1 - k0, st, caps, b, ws, t0, t1, mode, accent, alert, not clips, tmp, log)
+            clips.append(out)
+        card = title_card(proj, fc, sync, tmp, name)
+        video = _finish(render.concat(clips + [card], tmp / f"video_{tag}.mp4"), tmp, name, tag, total, starts[1:] + [t_acc], log)
+        label = STYLES[name]["label"] + ("" if caps == st["captions"] else f"_{caps.title()}")
+        out = proj.out_dir / f"{proj.name}_Trailer_{label}.mp4"      # H.264 + AAC: plays in the browser and on every phone
+        render.mux(video, mix, out); outs.append(out)
+        log(f"trailer {name} ({caps} captions): {len(shots)} lines, {total:.1f}s -> {out.name}")
+    return outs
 
 
 def _gradient(path: Path, mode: str):
@@ -207,7 +344,7 @@ def _gradient(path: Path, mode: str):
     cv2.imwrite(str(path), g)
 
 
-def title_card(proj: Project, fc, sync, tmp: Path) -> Path:
+def title_card(proj: Project, fc, sync, tmp: Path, style: str = "cinematic") -> Path:
     b = proj.brand; acc = _hex(b.accent)
     wide = next((a for a in proj.edit.angles if a.endswith(":wide")), f"{proj.master.id}:wide")
     t = (proj.limit[0] + proj.limit[1]) / 2 if proj.limit else sync["master"]["duration"] * 0.5
@@ -215,7 +352,8 @@ def title_card(proj: Project, fc, sync, tmp: Path) -> Path:
     bg = media.frame_grab(fa[0], fa[1], tmp / "card_bg.png", 1920)
     main = b.show_name.upper()
     sub = b.show_subtitle.upper()
-    lines = [f"drawtext=fontfile={SANS}:text='{_esc(main)}':fontsize={_fit(main, SANS, 128, 1700)}:fontcolor=white:x=(w-tw)/2:y=330"]
+    mf = SERIF if style == "documentary" else SANS
+    lines = [f"drawtext=fontfile={mf}:text='{_esc(main if style != 'documentary' else b.show_name)}':fontsize={_fit(main, mf, 128, 1700)}:fontcolor=white:x=(w-tw)/2:y=330"]
     if sub:
         spaced = "   ".join(" ".join(word) for word in sub.split())      # "O F   P R O   A T H L E T E S"
         lines.append(f"drawtext=fontfile={SEMI}:text='{_esc(spaced)}':fontsize={_fit(spaced, SEMI, 40, 1600)}:fontcolor={acc}:x=(w-tw)/2:y=480")
@@ -226,9 +364,10 @@ def title_card(proj: Project, fc, sync, tmp: Path) -> Path:
         lines.append(f"drawtext=fontfile={SANS}:text='{_esc(b.guest_line.upper())}':fontsize={_fit(b.guest_line.upper(), SANS, 76, 1600)}:fontcolor=white:x=(w-tw)/2:y=675")
     if b.guest_subline:
         lines.append(f"drawtext=fontfile={MED}:text='{_esc(b.guest_subline)}':fontsize=40:fontcolor=white@0.85:x=(w-tw)/2:y=775")
-    out = tmp / "card.mp4"
+    out = tmp / f"card_{style}.mp4"
+    fin = "fade=t=in:st=0:d=0.12" if style == "hype" else "fade=t=in:st=0:d=0.6" if style == "documentary" else "fade=t=in:st=0:d=0.35"
     run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", str(bg), "-filter_complex",
          "[0:v]scale=1920:1080,gblur=sigma=28,eq=brightness=-0.22:saturation=0.75,drawbox=x=0:y=0:w=iw:h=ih:color=black@0.35:t=fill,"
-         + ",".join(lines) + ",fade=t=in:st=0:d=0.35,fade=t=out:st=2.4:d=0.6,format=yuv420p[v]",
+         + ",".join(lines) + f",{fin},fade=t=out:st=2.4:d=0.6,format=yuv420p[v]",
          "-map", "[v]", "-frames:v", "90", "-r", str(FPS)] + render.ENC + [str(out)])
     return out

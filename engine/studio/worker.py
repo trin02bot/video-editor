@@ -195,7 +195,7 @@ def publish(job, proj, outputs: dict, done: set | None = None):
     items = []
     for k, v in outputs.items():
         if isinstance(v, list):
-            items += [({"parts": "part", "viral": "viral", "thumbnails": "thumbnail", "stills": "clip_still"}.get(k, "short"), f) for f in v]
+            items += [({"parts": "part", "viral": "viral", "thumbnails": "thumbnail", "stills": "clip_still", "trailers": "trailer", "trailer_previews": "trailer_preview"}.get(k, "short"), f) for f in v]
         elif v:
             items.append((KIND_OF.get(k, k), v))
     for kind, f in items:
@@ -396,8 +396,12 @@ def handle(job):
             if job["kind"] == "redo":
                 pipeline.invalidate(proj, params.get("stage", "edit"))
             delivered: set = set()
+            if params.get("trailer_styles"):          # e.g. previews of new trailer looks
+                proj.outputs.trailer_styles = params["trailer_styles"]
+            rename = (lambda k: "trailer_previews" if k == "trailers" else k) if params.get("preview") else (lambda k: k)
             outputs = pipeline.run(proj, params.get("only"),
-                                   on_output=lambda k, v: on_output(job, proj, k, v, delivered))
+                                   on_output=lambda k, v: on_output(job, proj, rename(k), v, delivered))
+            outputs = {rename(k): v for k, v in outputs.items()}
             publish(job, proj, outputs, delivered)
             outputs = {}
         publish(job, proj, outputs)

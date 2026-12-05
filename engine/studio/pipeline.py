@@ -210,9 +210,9 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
         try:
             t = trailer.build(proj, sy, fc, path, segs, gains, final_master, removals, S.log)
         except Exception as e:                        # the episode is already delivered; don't lose it to the trailer
-            S.log(f"trailer: skipped ({str(e).splitlines()[0][:160]})"); t = None
+            S.log(f"trailer: skipped ({str(e).splitlines()[0][:160]})"); t = []
         if t:
-            out["trailer"] = str(t); S.output("trailer", str(t))
+            out["trailers"] = [str(x) for x in t]; S.output("trailers", out["trailers"])
     clips = []
     if want("shorts") and proj.outputs.shorts:
         S.stage("shorts")

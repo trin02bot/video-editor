@@ -26,6 +26,7 @@ export default function EditPage({ params }: { params: { id: string } }) {
   const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState("");
   const epId = useRef<string | null>(null);
+  const [exportUrl, setExportUrl] = useState("");
 
   async function load() {
     const [a, b, c, d, e, t] = await Promise.all([
@@ -40,7 +41,9 @@ export default function EditPage({ params }: { params: { id: string } }) {
     const ep = (e.data ?? [])[0] ?? null; setEpisode(ep);
     if (ep && ep.id !== epId.current) {                // only reload the player when a new version arrives
       epId.current = ep.id;
-      const s = await supabase.storage.from("deliverables").createSignedUrl(ep.storage_path, 6 * 3600); setSrc(s.data?.signedUrl ?? "");
+      const b = supabase.storage.from("deliverables");
+      const [s, x] = await Promise.all([b.createSignedUrl(ep.storage_path, 6 * 3600), b.createSignedUrl(ep.storage_path, 6 * 3600, { download: true })]);
+      setSrc(s.data?.signedUrl ?? ""); setExportUrl(x.data?.signedUrl ?? "");
     }
     setWords((t.data?.words as Word[] | undefined) ?? null);
     setTl(t.data?.keep ? { keep: t.data.keep as [number, number][], fps: t.data.keep_fps ?? 30, job: t.data.keep_job, tags: (t.data.tags as Tag[] | null) ?? [] } : null);
@@ -93,7 +96,10 @@ export default function EditPage({ params }: { params: { id: string } }) {
           : dirty ? "You have changes that aren't in the video yet." : "Changes are saved as you go. Apply renders them (only what changed)."}
         {saved && <span style={{ marginLeft: 8, color: "var(--good, #3ecf8e)" }}>{saved}</span>}
       </span>
-      <button disabled={!mapped || gone || working || !dirty} onClick={apply}><Icon name="scissors" size={16} />Apply changes</button>
+      <span className="row" style={{ gap: 10 }}>
+        {exportUrl && <a className="btn ghost" href={exportUrl} title={dirty ? "Exports the current version; apply your changes first to include them" : undefined}><Icon name="download" size={16} />Export episode</a>}
+        <button disabled={!mapped || gone || working || !dirty} onClick={apply}><Icon name="scissors" size={16} />Apply changes</button>
+      </span>
     </div>
   );
 

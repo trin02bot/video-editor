@@ -32,6 +32,7 @@ export default function Review({ params }: { params: { id: string } }) {
   const [done, setDone] = useState<"" | "sent" | "approved">("");
   const [busy, setBusy] = useState(false);
   const [kitName, setKitName] = useState("");
+  const [exportUrl, setExportUrl] = useState("");
 
   async function load() {
     const [a, d, tr, n, j] = await Promise.all([
@@ -45,7 +46,9 @@ export default function Review({ params }: { params: { id: string } }) {
     const e = (d.data ?? [])[0] as Deliverable | undefined;
     if (e && e.id !== ep?.id) {
       setEp(e);
-      const s = await supabase.storage.from("deliverables").createSignedUrl(e.storage_path, 6 * 3600); setSrc(s.data?.signedUrl ?? "");
+      const b = supabase.storage.from("deliverables");
+      const [s, x] = await Promise.all([b.createSignedUrl(e.storage_path, 6 * 3600), b.createSignedUrl(e.storage_path, 6 * 3600, { download: true })]);
+      setSrc(s.data?.signedUrl ?? ""); setExportUrl(x.data?.signedUrl ?? "");
     }
     if (tr.data?.keep) setKeep({ keep: tr.data.keep as [number, number][], fps: tr.data.keep_fps ?? 30, job: tr.data.keep_job });
     if (a.data?.brand_kit_id) supabase.from("brand_kits").select("show_name").eq("id", a.data.brand_kit_id).maybeSingle().then(({ data }) => setKitName(data?.show_name ?? ""));
@@ -119,8 +122,11 @@ export default function Review({ params }: { params: { id: string } }) {
     <>
       <Link href={`/projects/${p.id}`} className="muted" style={{ fontSize: 15 }}>← {kitName ? `${kitName} · ` : ""}{p.episode_label ? `${p.episode_label} · ` : ""}{p.name}</Link>
       <div className="row" style={{ justifyContent: "space-between", margin: "6px 0 20px" }}>
-        <h1 style={{ margin: 0 }}>Review</h1>
-        <span className={`pill-status ${st.cls}`}>{st.label}</span>
+        <span className="row" style={{ gap: 14 }}><h1 style={{ margin: 0 }}>Review</h1><span className={`pill-status ${st.cls}`}>{st.label}</span></span>
+        <span className="row" style={{ gap: 10 }}>
+          <Link className="btn ghost" href={`/projects/${p.id}/edit`}><Icon name="scissors" size={18} />Edit video</Link>
+          {exportUrl && <a className="btn ghost" href={exportUrl}><Icon name="download" size={18} />Export episode</a>}
+        </span>
       </div>
 
       {done === "approved" || (p.review_status === "approved" && !drafts.length) ? (

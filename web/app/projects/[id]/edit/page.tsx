@@ -144,7 +144,7 @@ export default function EditPage({ params }: { params: { id: string } }) {
           <p className="muted" style={{ margin: 0 }}>
             {!episode ? "The video editor opens after the first full edit is delivered."
               : working ? "Getting the latest version ready… this opens as soon as the current edit delivers its episode."
-                : "Re-edit once from the project page to turn on video editing for this episode."}
+                : "This episode was made before video editing existed. Tap “Update edit” on the episode’s Settings tab once, and the editor opens here when it’s done."}
           </p>
         )}
       </div>

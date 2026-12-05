@@ -134,3 +134,52 @@ def trailer_score(st: list[float], out_path, title_seconds: float = 3.2, seed: i
     mix /= np.max(np.abs(mix)) * 1.08
     wavfile.write(str(out_path), SR, np.stack([mix, mix], 1).astype(np.float32))
     return str(out_path)
+
+
+def beat_score(out_path, total: float, bpm: float, hero_start: float, title_start: float, seed: int = 5) -> str:
+    """Original drum-and-bass bed for the beat montage: kick on every beat, snare on 2 and 4, eighth hats and a pulsing
+    bass up to a riser; everything drops out under the hero line (soft pad only); a boom on the title."""
+    rng = np.random.default_rng(seed)
+    N = int(total * SR); L = np.zeros(N); beat = 60.0 / bpm
+    def at(x, t0, g=1.0):
+        i0 = int(round(t0 * SR)); i1 = min(N, i0 + len(x))
+        if 0 <= i0 < N:
+            L[i0:i1] += x[:i1 - i0] * g
+    tt = lambda d: np.arange(int(d * SR)) / SR
+    def kick():
+        t = tt(0.35); f = 45 + 90 * np.exp(-t * 28)
+        return np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 9)
+    def snare():
+        t = tt(0.25); n = rng.standard_normal(len(t))
+        n = ss.sosfilt(ss.butter(2, [1500, 7000], "bp", fs=SR, output="sos"), n)
+        return (0.7 * n + 0.4 * np.sin(2 * np.pi * 190 * t)) * np.exp(-t * 18)
+    def hat():
+        t = tt(0.05); n = ss.sosfilt(ss.butter(2, 8000, "hp", fs=SR, output="sos"), rng.standard_normal(len(t)))
+        return n * np.exp(-t * 90)
+    def bass(f, d):
+        t = tt(d); x = sum(np.sin(2 * np.pi * f * k * t) / k for k in range(1, 6))
+        return ss.sosfilt(ss.butter(2, 400, "lp", fs=SR, output="sos"), x) * np.minimum(1, t * 60) * np.exp(-t * 3)
+    roots = [55.0, 55.0, 65.41, 49.0]                       # A, A, C, G
+    end_beats = hero_start - 0.01
+    k = 0; t = 0.0
+    while t < end_beats:
+        at(kick(), t, 0.9)
+        if k % 2 == 1:
+            at(snare(), t, 0.55)
+        at(hat(), t, 0.18); at(hat(), t + beat / 2, 0.12)
+        at(bass(roots[(k // 4) % 4], beat * 0.9), t, 0.35)
+        k += 1; t = k * beat
+    r0 = max(0.0, hero_start - 2.0)                         # riser into the drop
+    t = tt(hero_start - r0); n = rng.standard_normal(len(t))
+    sweep = ss.sosfilt(ss.butter(2, 3000, "hp", fs=SR, output="sos"), n) * (t / max(t[-1], 1e-3)) ** 2
+    at(sweep, r0, 0.35)
+    if title_start > hero_start:                            # soft pad under the hero line
+        t = tt(title_start - hero_start)
+        pad = sum(np.sin(2 * np.pi * f * t) for f in (220.0, 261.63, 329.63)) / 3
+        at(pad * np.minimum(1, t / 0.8) * np.minimum(1, (t[-1] - t) / 0.4 + 0.001), hero_start, 0.12)
+    t = tt(2.5); boom = np.sin(2 * np.pi * np.cumsum(30 + 60 * np.exp(-t * 6)) / SR) * np.exp(-t * 1.6)
+    noise = ss.sosfilt(ss.butter(2, 2000, "lp", fs=SR, output="sos"), rng.standard_normal(len(t))) * np.exp(-t * 4)
+    at(boom + 0.3 * noise, title_start, 0.9)
+    L /= max(1e-6, np.abs(L).max()) / 0.8
+    wavfile.write(str(out_path), SR, np.stack([L, L], 1).astype(np.float32))
+    return str(out_path)

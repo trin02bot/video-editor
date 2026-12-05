@@ -298,3 +298,8 @@ details.dl-menu > summary { list-style: none; } details.dl-menu > summary::-webk
 .savestate{font-size:13px;display:inline-flex;align-items:center;gap:6px;color:var(--muted,#aab)}
 .savestate.saved{color:#34D399}
 .savestate.error{color:#FF5A6E}
+.music-mood{padding:14px 0;border-top:1px solid var(--line)}
+.music-mood:first-of-type{border-top:0}
+.music-track{gap:12px;margin-top:8px;flex-wrap:wrap}
+.music-track span{min-width:200px;flex:1}
+.music-track audio{height:34px;max-width:320px}

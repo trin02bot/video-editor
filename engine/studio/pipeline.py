@@ -187,7 +187,7 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
             if tf.exists():
                 d = json.loads(tf.read_text()); d["tags"] = titles.describe(tags, keep)
                 tf.write_text(json.dumps(d)); S.output("timeline", str(tf))
-        files = render.render_segments(proj, sy, gains, edl_r, ep_dir / "seg", W, Hh,
+        files = render.render_segments(proj, sy, gains, edl_r, ep_dir / "seg", W, Hh, render.watermark_vf(proj.outputs.watermark),
                                        progress=lambda p: (S.d.update(progress=(STAGES.index("episode") + p) / len(STAGES)), S.save()))
         video = render.concat(files, ep_dir / "video.mp4")
         f = render.mux(video, tl_audio, proj.out_dir / f"{proj.name}.mp4", title=f"{proj.brand.show_name} {proj.brand.episode_label}".strip())

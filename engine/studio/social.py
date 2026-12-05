@@ -296,10 +296,41 @@ def performance(org_id: str, brand_kit_id: str | None = None) -> str:
             + "\nWeakest:\n" + "\n".join(line(p) for p in ps[-4:]))
 
 
+# ---------------------------------------------------------------- billing (Stripe Payment Links, polled: no webhook needed)
+def billing() -> None:
+    """Plans are bought through Stripe Payment Links opened with ?client_reference_id=<studio id>. Each completed
+    checkout moves that studio to the plan whose stripe_price matches; a canceled subscription drops it back."""
+    key = os.environ.get("STRIPE_SECRET_KEY", "")
+    if not key:
+        return
+    st = httpx.Client(base_url="https://api.stripe.com/v1", auth=(key, ""), timeout=60)
+    plans = {p["stripe_price"]: p["id"] for p in rows("plans", select="id,stripe_price", stripe_price="not.is.null")}
+    since = int(time.time()) - 3 * 86400
+    r = st.get("/checkout/sessions", params={"limit": 100, "status": "complete", "created[gte]": since, "expand[]": "data.line_items"}); r.raise_for_status()
+    for cs in r.json().get("data", []):
+        org = cs.get("client_reference_id"); items = ((cs.get("line_items") or {}).get("data") or [])
+        plan = next((plans.get((it.get("price") or {}).get("id")) for it in items if plans.get((it.get("price") or {}).get("id"))), None)
+        if not org or not plan:
+            continue
+        o = (rows("organizations", id=f"eq.{org}", select="id,plan,stripe_subscription") or [None])[0]
+        if o and (o.get("stripe_subscription") != cs.get("subscription") or o.get("plan") != plan):
+            patch("organizations", {"id": f"eq.{org}"}, plan=plan, stripe_customer=cs.get("customer"), stripe_subscription=cs.get("subscription"), trial_ends_at=None)
+            print(f"billing: studio {org} -> {plan}", flush=True)
+    for o in rows("organizations", select="id,stripe_subscription", stripe_subscription="not.is.null"):
+        sub = st.get(f"/subscriptions/{o['stripe_subscription']}")
+        if sub.status_code == 200 and sub.json().get("status") in ("canceled", "unpaid", "incomplete_expired"):
+            patch("organizations", {"id": f"eq.{o['id']}"}, plan="trial", stripe_subscription=None, trial_ends_at=_iso(_now()))
+            print(f"billing: studio {o['id']} subscription ended -> trial", flush=True)
+
+
 # ---------------------------------------------------------------- the tick
 def tick() -> None:
     if not URL or not KEY:
         raise SystemExit("set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY")
+    try:
+        billing()
+    except Exception as e:
+        print(f"billing: skipped ({str(e)[:200]})", flush=True)
     for c in rows("social_connects", status="eq.pending", order="created_at", limit="20"):
         try:
             n = connect(c); patch("social_connects", {"id": f"eq.{c['id']}"}, status="done", error=None, code="")

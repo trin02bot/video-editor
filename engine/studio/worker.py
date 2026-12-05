@@ -152,6 +152,12 @@ def project_yaml(job, pdir: Path, quick: bool = False) -> Path:
             cfg_cams.append({"id": c["label"], "files": local, "master_audio": c["master_audio"],
                              "order": c["person_order"], "frontal": c["frontal"]})
     out = p.get("outputs") or {}
+    try:                                              # trial plans carry a small watermark
+        org = (select("organizations", id=p["org_id"]) or [{}])[0]
+        plan = (select("plans", id=org.get("plan")) or [{}])[0] if org.get("plan") else {}
+        wm = f"Made with {os.environ.get('STUDIO_APP_NAME', 'ShowRunner AI')}" if plan.get("watermark") else ""
+    except Exception:
+        wm = ""
     cfg = {
         "name": "".join(ch if ch.isalnum() else "_" for ch in p["name"]).strip("_") or "episode",
         "work_dir": str(pdir / "work"), "out_dir": str(pdir / "out" / job["id"]),
@@ -165,7 +171,7 @@ def project_yaml(job, pdir: Path, quick: bool = False) -> Path:
         "audio": {"mix": out.get("audio_mix", "auto"), "main": out.get("audio_main", "") or ""},
         "outputs": {**{k: v for k, v in out.items() if k in config.Outputs.__dataclass_fields__},
                     # the show's default name-tag style, with this episode's own choices on top
-                    "lower_thirds": {**(bk.get("lower_thirds") or {}), **(out.get("lower_thirds") or {})}},
+                    "lower_thirds": {**(bk.get("lower_thirds") or {}), **(out.get("lower_thirds") or {})}, "watermark": wm},
     }
     f = pdir / ("inspect.yaml" if quick else "project.yaml"); f.write_text(yaml.safe_dump(cfg, sort_keys=False))
     return f

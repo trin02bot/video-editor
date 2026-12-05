@@ -7,7 +7,7 @@ import { APP_NAME } from "@/lib/brand";
 
 type Info = {
   project: { id: string; name: string; review_status: string; approved_at: string | null };
-  show: string; accent: string; org: string;
+  show: string; accent: string; org: string; brand?: { name?: string; logo_url?: string; accent?: string };
   episode: { path: string; job_id: string } | null;
   timeline: { keep: [number, number][]; fps: number } | null;
   notes: { id: string; t: number; body: string; author_name: string; status: string }[];
@@ -69,6 +69,7 @@ export default function ShareReview({ params }: { params: { token: string } }) {
     <div className="share-review">
       <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-end", margin: "8px 0 18px", gap: 12, flexWrap: "wrap" }}>
         <div>
+          {info.brand?.name && <div className="wl-brand" style={{ color: info.brand.accent, marginBottom: 10 }}>{info.brand.logo_url ? <img src={info.brand.logo_url} alt="" /> : null}<b>{info.brand.name}</b></div>}
           <div className="eyebrow" style={{ color: info.accent }}>{info.show || info.org}</div>
           <h1 style={{ margin: "4px 0 0" }}>{info.project.name}</h1>
         </div>
@@ -109,7 +110,7 @@ export default function ShareReview({ params }: { params: { token: string } }) {
           <button className="approve" style={{ marginTop: 16, width: "100%" }} disabled={busy || approved} onClick={approve}><Icon name="check" size={18} />{approved ? "Approved" : "Approve episode"}</button>
         </aside>
       </div>
-      <p className="dim" style={{ fontSize: 12, textAlign: "center", marginTop: 30 }}>Shared with {APP_NAME}</p>
+      {!info.brand?.name && <p className="dim" style={{ fontSize: 12, textAlign: "center", marginTop: 30 }}>Shared with {APP_NAME}</p>}
     </div>
   );
 }

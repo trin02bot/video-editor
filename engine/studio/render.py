@@ -137,6 +137,16 @@ def source_args(proj: Project, sync: dict, cam_id: str, k0: int, k1: int) -> tup
     return ["-ss", f"{max(0, ss):.4f}", "-i", f], pre
 
 
+def watermark_vf(text: str, end: str = ",") -> str:
+    """Small corner mark (trial plans). Ends with `end` so it can sit inside a longer filter chain."""
+    if not text:
+        return ""
+    font = Path(__file__).parent / "fonts" / "Inter-SemiBold.otf"
+    t = text.replace("\\", "").replace("'", "").replace(":", " ")
+    return (f"drawtext=fontfile={font}:text='{t}':fontcolor=white@0.6:fontsize=h*0.028:x=w-tw-h*0.035:y=h-th-h*0.035"
+            f":shadowcolor=black@0.55:shadowx=2:shadowy=2{end}")
+
+
 def render_segments(proj: Project, sync: dict, gains: dict, edl: list[dict], seg_dir: Path,
                     out_w=1920, out_h=1080, extra_vf: str = "", progress=None) -> list[Path]:
     seg_dir.mkdir(parents=True, exist_ok=True)

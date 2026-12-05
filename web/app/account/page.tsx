@@ -4,7 +4,8 @@ import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/useAuth";
 import { ConnectedAccounts } from "@/components/Publishing";
 import Icon from "@/components/Icon";
-import { loadAccount, price, type Account } from "@/lib/account";
+import { checkoutUrl, loadAccount, price, trialDaysLeft, type Account } from "@/lib/account";
+import { PlanEditor, Team, WhiteLabelForm } from "@/components/Business";
 import { APP_NAME, SUPPORT_EMAIL } from "@/lib/brand";
 
 type Invite = { code: string; plan: string; uses_left: number; note: string; created_at: string };
@@ -51,6 +52,13 @@ export default function AccountPage() {
       <div className="eyebrow">Account</div>
       <h1>Account &amp; <em>billing.</em></h1>
 
+      {trialDaysLeft(a) != null && (
+        <div className="banner trial" style={{ marginTop: 18 }}>
+          <div><div className="t">{trialDaysLeft(a)! > 0 ? `Free trial: ${trialDaysLeft(a)} day${trialDaysLeft(a) === 1 ? "" : "s"} left` : "Your free trial has ended"}</div>
+            <div className="muted" style={{ fontSize: 14 }}>Trial videos carry a small watermark. Pick a plan to remove it{trialDaysLeft(a)! <= 0 ? " and edit new episodes" : ""}.</div></div>
+          <a className="btn" href="#plans">See plans</a>
+        </div>
+      )}
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", marginTop: 18 }}>
         <div className="card" style={{ margin: 0 }}>
           <div className="muted">Your plan</div>
@@ -79,7 +87,7 @@ export default function AccountPage() {
       <h2>Publishing</h2>
       <ConnectedAccounts orgId={a.org.id} />
 
-      <h2>Plans</h2>
+      <h2 id="plans">Plans</h2>
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
         {a.plans.filter((p) => p.public).map((p) => {
           const mine = p.id === a.org.plan;
@@ -89,17 +97,27 @@ export default function AccountPage() {
               <div style={{ fontSize: 22, margin: "6px 0" }}>{price(p)}</div>
               <div className="muted" style={{ fontSize: 14 }}>{p.episodes_per_month == null ? "Unlimited episodes" : `${p.episodes_per_month} episode${p.episodes_per_month === 1 ? "" : "s"} a month`}</div>
               <div className="dim" style={{ fontSize: 13 }}>Up to {Math.round(p.max_minutes / 60)} hours each · trailer, clips, captions</div>
+              <div className="dim" style={{ fontSize: 13 }}>{p.seats == null ? "Unlimited seats" : `${p.seats} seat${p.seats === 1 ? "" : "s"}`}{p.white_label ? " · white label" : ""}{p.watermark ? " · watermark" : ""}</div>
+              {p.blurb && <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>{p.blurb}</div>}
               <div style={{ marginTop: 12 }}>
                 {mine ? <span className="badge ready">Your plan</span>
-                  : <a className="btn ghost" href={upgradeHref(p.name)}><Icon name="spark" size={16} />{p.sort > (a.plan?.sort ?? 0) ? "Upgrade" : "Switch"}</a>}
+                  : <a className="btn ghost" href={checkoutUrl(p, a) ?? upgradeHref(p.name)}><Icon name="spark" size={16} />{p.sort > (a.plan?.sort ?? 0) ? "Upgrade" : "Switch"}</a>}
               </div>
             </div>
           );
         })}
       </div>
-      <p className="dim" style={{ fontSize: 13 }}>Online payment is coming soon. For now, Upgrade sends us an email and we’ll switch your plan the same day.</p>
+      {a.plans.some((p) => p.public && p.price_cents && !p.stripe_link) && <p className="dim" style={{ fontSize: 13 }}>Plans without online checkout yet: Upgrade sends us an email and we’ll switch your plan the same day.</p>}
+
+      <h2>Team</h2>
+      <Team a={a} />
+
+      <h2>White <em>label.</em></h2>
+      <WhiteLabelForm a={a} onSaved={refresh} />
 
       {a.org.is_platform_admin && (<>
+        <h2>Plans &amp; <em>pricing</em> <span className="dim" style={{ fontSize: 14 }}>(admin)</span></h2>
+        <PlanEditor plans={a.plans} onSaved={refresh} />
         <h2>Invite <em>clients.</em></h2>
         <div className="card">
           <p className="muted" style={{ marginTop: 0 }}>Only people with an invite code can create an account. Share the link; the code sets their plan.</p>

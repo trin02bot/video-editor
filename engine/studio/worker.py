@@ -184,7 +184,7 @@ def sync_status(job_id: str, status_file: Path, stop: threading.Event):
 
 
 KIND_OF = {"episode": "episode", "trailer": "trailer", "transcript": "transcript", "srt": "srt", "post_captions": "post_captions",
-           "youtube": "youtube", "clips_zip": "clips_zip", "viral_meta": "viral_meta"}
+           "youtube": "youtube", "clips_zip": "clips_zip", "viral_meta": "viral_meta", "rough": "rough"}
 CTYPE = {".json": "application/json", ".zip": "application/zip", ".mp4": "video/mp4", ".mov": "video/quicktime", ".txt": "text/plain", ".srt": "application/x-subrip", ".jpg": "image/jpeg"}
 
 

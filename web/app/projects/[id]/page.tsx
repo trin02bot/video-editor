@@ -10,7 +10,7 @@ import LazyVideo from "@/components/LazyVideo";
 import DownloadAll from "@/components/DownloadAll";
 import Processing from "@/components/Processing";
 import { projectStatus, episodeStatus, clock } from "@/lib/status";
-import { friendlyError, lastEditSnapshot, settingsSnapshot } from "@/lib/guide";
+import { errorFix, friendlyError, lastEditSnapshot, settingsSnapshot } from "@/lib/guide";
 import { loadAccount, type Account } from "@/lib/account";
 import { uploadResumable } from "@/lib/upload";
 
@@ -21,7 +21,7 @@ import LowerThirds, { type LTStyle } from "@/components/LowerThirds";
 
 const KIND_LABEL: Record<string, string> = {
   episode: "Full episode", part: "Full-quality parts", trailer: "Trailer", short: "Shorts",
-  transcript: "Transcript", srt: "YouTube captions (.srt)", post_captions: "Post captions", youtube: "YouTube title & description", clips_zip: "All clips (.zip)", viral: "Viral clips", viral_meta: "Viral clip details", inspect: "Camera check",
+  transcript: "Transcript", srt: "YouTube captions (.srt)", post_captions: "Post captions", youtube: "YouTube title & description", clips_zip: "All clips (.zip)", rough: "First look (rough cut)", viral: "Viral clips", viral_meta: "Viral clip details", inspect: "Camera check",
 };
 
 export default function ProjectPage({ params }: { params: { id: string } }) {
@@ -187,7 +187,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   // "Short03_Why_You_Have_to_Bet" -> "Why You Have to Bet"
   const clipTitle = (t: string, i: number) => t.replace(/^Short\d+_?/i, "").replace(/_/g, " ").trim() || `Clip ${i + 1}`;
   const latest = (k: string) => outputs.find((g) => g.kind === k)?.items.slice(-1)[0];
-  const tDel = latest("transcript"), sDel = latest("srt"), pDel = latest("post_captions"), yDel = latest("youtube"), eDel = latest("episode");
+  const rough = latest("rough"); const tDel = latest("transcript"), sDel = latest("srt"), pDel = latest("post_captions"), yDel = latest("youtube"), eDel = latest("episode");
   const yt = yDel && texts[yDel.id] ? (() => {
     const s = texts[yDel.id]; const m = s.match(/^TITLE\n([\s\S]*?)\n\s*\nDESCRIPTION\n([\s\S]*)$/);
     return m ? { title: m[1].trim(), description: m[2].trim() } : { title: "", description: s.trim() };
@@ -218,7 +218,10 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const banner: Banner | null = gone ? null
     : working && job?.kind === "inspect" ? { tone: "info", text: "Checking your cameras", sub: "Finding the faces in each camera. This takes about a minute." }
       : working ? { tone: "info", text: job?.kind === "preview" ? "Making your preview" : "Your episode is being edited", sub: "You can close this page. The edit keeps going and the files appear here as they finish." }
-        : failed ? { tone: "bad", text: friendlyError(failed) ?? "Something went wrong.", label: "Try again", on: retry }
+        : failed ? (() => { const f = errorFix(failed);
+            const on = f.action === "resync" ? () => queue("redo", { stage: "sync" }) : f.action === "mainaudio" ? () => goSetup("mainaudio")
+              : f.action === "faces" ? () => goSetup("faces") : f.action === "uploads" ? () => goSetup("uploads") : retry;
+            return { tone: "bad" as const, text: f.text, sub: f.sub, label: f.label, on }; })()
           : unfinished.length ? { tone: "next", text: `Next: finish uploading ${unfinished.length} file${unfinished.length > 1 ? "s" : ""}`, sub: "The upload stopped before it finished. Pick the same files again and it continues where it left off.", label: "Resume upload", on: () => goSetup("uploads") }
           : !video.length ? { tone: "next", text: "Next: add your camera footage", sub: "This episode has no cameras yet." }
             : !inspected ? { tone: "info", text: "Waiting for the camera check", sub: "It starts automatically after upload.", label: "Run camera check", on: () => queue("inspect") }
@@ -322,6 +325,18 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
       )}
       {notice && <p className="bad" role="alert">{notice}</p>}
       {working && job && <Processing job={job} admin={admin} />}
+      {rough && urls[rough.id] && (working || !eDel || rough.job_id !== eDel.job_id) && (
+        <div className="card" style={{ marginTop: 16 }}>
+          <div className="eyebrow">First look</div>
+          <h3 style={{ margin: "4px 0 6px" }}>Your rough cut is ready to watch</h3>
+          <p className="muted" style={{ marginTop: 0 }}>Low resolution, with the camera switching and cuts. The full-quality episode (color, clean audio, name tags) is still being made and replaces this when it&apos;s done.</p>
+          <video className="thumb" style={{ aspectRatio: "16 / 9", borderRadius: 14, width: "100%" }} controls playsInline preload="metadata" src={`${urls[rough.id]}#t=0.1`} />
+          {tDel && texts[tDel.id] && !eDel && (
+            <details style={{ marginTop: 12 }}><summary style={{ cursor: "pointer" }}>Read the transcript</summary>
+              <pre className="log" style={{ whiteSpace: "pre-wrap", maxHeight: 360, overflow: "auto" }}>{texts[tDel.id]}</pre></details>
+          )}
+        </div>
+      )}
       {admin && failed && <Processing job={failed} admin onRetry={retry} />}
 
       {!eDel ? (<>

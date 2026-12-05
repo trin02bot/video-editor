@@ -48,6 +48,7 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
   const [tagDrag, setTagDrag] = useState<{ i: number; mode: "move" | "dur"; x0: number; f0: number; d0: number; f: number; d: number } | null>(null);
   const [bDrag, setBDrag] = useState<{ orig: number; cur: number; lo: number; hi: number; x0: number } | null>(null);
   const userScroll = useRef(false);
+  const [touched, setTouched] = useState<Set<number>>(new Set());     // tags changed here: drawn on the preview until the next render
 
   // splits are only a working aid: remembered in this browser
   useEffect(() => { try { setSplits(JSON.parse(localStorage.getItem(`splits:${storageKey}`) || "[]")); } catch { /* none */ } }, [storageKey]);
@@ -166,9 +167,9 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
   function addTag() {
     const p = people[0]; remember();
     const next = [...tags, { start: +toMaster(t, keep, fps).toFixed(3), dur: 5.5, who: p?.slug ?? "", name: p?.name ?? "Name", title: p?.title ?? "" }];
-    onTags(next); setSel({ kind: "tag", i: next.length - 1 }); setEditTag({ name: p?.name ?? "Name", title: p?.title ?? "", dur: 5.5 });
+    onTags(next); setTouched((s) => new Set(s).add(next.length - 1)); setSel({ kind: "tag", i: next.length - 1 }); setEditTag({ name: p?.name ?? "Name", title: p?.title ?? "", dur: 5.5 });
   }
-  const patchTag = (i: number, patch: Partial<Tag>) => { remember(); onTags(tags.map((g, j) => (j === i ? { ...g, ...patch } : g))); };
+  const patchTag = (i: number, patch: Partial<Tag>) => { remember(); setTouched((s) => new Set(s).add(i)); onTags(tags.map((g, j) => (j === i ? { ...g, ...patch } : g))); };
 
   // camera colors under the video track
   const camColor: Record<string, string> = {}; const pal = ["#2E5FA8", "#2A8F6E", "#7A55B0", "#A8467A", "#2690A3"];
@@ -212,7 +213,8 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
         <video ref={v} playsInline preload="metadata" src={src} style={{ width: "100%", aspectRatio: "16 / 9", display: "block", background: "#000" }} />
         {tagShown && (() => {
           const live = tagPos && tagPos.i === tagShown.i ? tagPos : null; const p = spot(tagShown.g);
-          const known = p.custom || tagShown.g.px != null;     // older renders don't say where the tag landed: grab anywhere along its band
+          const fresh = touched.has(tagShown.i);           // changed in this session: not in the video yet, so draw it
+          const known = p.custom || fresh || tagShown.g.px != null;     // older renders don't say where the tag landed: grab anywhere along its band
           const x = live ? live.x : p.x, y = live ? live.y : p.y;
           const on = sel?.kind === "tag" && sel.i === tagShown.i;
           const handlers = { onClick: (e: React.MouseEvent) => e.stopPropagation(), onPointerMove: moveTagPos, onPointerUp: endTagPos, onPointerCancel: endTagPos };
@@ -220,7 +222,7 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
             {known ? (
               <div title="Drag to move this name tag" {...handlers} onPointerDown={(e) => startTagPos(e, tagShown.i, x, y)}
                 className={`cap-tagpos${on ? " on" : ""}`} style={{ position: "absolute", left: `${x * 100}%`, top: `${y * 100}%`, touchAction: "none", cursor: live ? "grabbing" : "grab" }}>
-                <div style={{ opacity: live || p.custom ? 1 : 0 }}><TagMock name={tagShown.g.name} sub={tagShown.g.title} st={tagStyle ?? {}} frameW={pw} /></div>
+                <div style={{ opacity: live || p.custom || fresh ? 1 : 0 }}><TagMock name={tagShown.g.name} sub={tagShown.g.title} st={tagStyle ?? {}} frameW={pw} /></div>
               </div>
             ) : (<>
               <div title="Drag the name tag to move it" {...handlers} className="cap-tagband" style={{ touchAction: "none", cursor: live ? "grabbing" : "grab" }}

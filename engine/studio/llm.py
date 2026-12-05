@@ -89,6 +89,46 @@ def pick_shorts(proj: Project, lines: str, n: int, max_s: float, avoid: list[tup
     return r["clips"] if r else None
 
 
+# Hook formats that are breaking out on TikTok/Instagram right now (Dec 2026), with real examples.
+HOOK_FORMATS = [
+    ("POV: You [Relatable Situation]", "POV: you tell Liz there's a real baby and she gets a bit too excited"),
+    ("[Thing] Before and After [Change]", "our home before & after moving in"),
+    ("Day [N] of [Chasing a Goal]", "day 9 of 30 answering the questions your accountant won't"),
+    ("If You [Situation], [Know This]", "If you're afraid to have a baby listen up!!"),
+    ("Ranking Every [Choice] by [Tier]", "Ranking every country I went to in Asia"),
+    ("I [Did This] and [What Happened]", "My hairdresser taught me this"),
+    ("Why Do People [Common Habit]?", "how often do you wash your hair?"),
+    ("Nobody Tells You [Hidden Fact]", "Things I wish I knew as a first time mom"),
+    ("How To [Get the Result]", "How to make a VIDEO with one photo!!!"),
+    ("[Item] for Under $[Price]", "Cheap dinner under $5 as a mom on a budget"),
+]
+
+
+def pick_viral(proj: Project, lines: str, n: int, max_s: float, avoid: list[tuple[float, float]]) -> list[dict] | None:
+    """Clips built around proven viral hook formats: the moment must honestly deliver what the hook promises."""
+    fmts = "\n".join(f"- {f}  (real example: \"{ex}\")" for f, ex in HOOK_FORMATS)
+    schema = {"type": "object", "additionalProperties": False, "required": ["clips"], "properties": {"clips": {
+        "type": "array", "items": {"type": "object", "additionalProperties": False,
+                                   "required": ["format", "headline", "start", "end", "why"],
+                                   "properties": {"format": _str("the hook format used, copied exactly from the list"),
+                                                  "headline": _str("the hook, written in that format for this clip; max 10 words; true to the clip"),
+                                                  "start": _num("start time in seconds: the start of the first sentence"),
+                                                  "end": _num("end time in seconds: the end of the last sentence"),
+                                                  "why": _str("one sentence: how the clip delivers on the hook")}}}}}
+    b = proj.brand
+    prompt = (f"Show: {b.show_name}. Guests: {b.guest_line} ({b.guest_subline}).\n"
+              f"Make {n} VIRAL vertical clips. Each uses one of these hook formats, which are breaking out on TikTok and "
+              f"Instagram right now:\n{fmts}\n"
+              f"Rules: pick moments where a format fits honestly (the clip must pay off the hook in its first seconds and "
+              f"deliver it in full); use a different format for each clip where possible; skip formats that don't fit this "
+              f"conversation (for example, prices or 'Day N' only if they are really discussed). Each clip is ONE continuous "
+              f"stretch, 20-{int(max_s)} seconds, starting on the line that pays off the hook and ending on a complete thought. "
+              f"Write the hook in plain, punchy words a viewer would stop scrolling for; no lies, no emojis, no hashtags. "
+              f"No overlaps with each other or with these ranges: {avoid}.\nTranscript with timestamps in seconds:\n{lines}")
+    r = _ask(proj, prompt, schema)
+    return r["clips"] if r else None
+
+
 def pick_trailer(proj: Project, lines: str, avoid: list[tuple[float, float]]) -> list[dict] | None:
     item = {"type": "object", "additionalProperties": False,
             "required": ["start", "end", "lead", "serif", "big"],

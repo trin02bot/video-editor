@@ -173,21 +173,29 @@ def snap_clip(c, words, max_s):
     return a, b
 
 
-def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removals, log=print, on_clip=None) -> list[dict]:
-    out_dir = proj.out_dir / "shorts"; out_dir.mkdir(exist_ok=True)
-    meta_f = proj.work_dir / "shorts.json"
+def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removals, log=print, on_clip=None,
+          viral: bool = False, avoid_extra: list | None = None) -> list[dict]:
+    """Regular clips, or (viral=True) clips built around proven hook formats, avoiding the regular ones."""
+    out_dir = proj.out_dir / ("viral" if viral else "shorts"); out_dir.mkdir(exist_ok=True)
+    meta_f = proj.work_dir / ("viral.json" if viral else "shorts.json")
     words = [(w[0], w[1], w[2]) for s in segs for w in s["words"]]
     if meta_f.exists():
         clips = json.loads(meta_f.read_text())
     else:
         lines = llm.transcript_lines(proj, segs, path)
-        clips = llm.pick_shorts(proj, lines, proj.outputs.shorts, proj.outputs.shorts_max_seconds, removals) \
-            or _fallback_clips(proj, path, segs, proj.outputs.shorts, proj.outputs.shorts_max_seconds, removals)
+        if viral:
+            avoid = list(removals) + list(avoid_extra or [])
+            clips = llm.pick_viral(proj, lines, proj.outputs.viral, proj.outputs.shorts_max_seconds, avoid) \
+                or [dict(c, format="Nobody Tells You [Hidden Fact]", headline=f"Nobody Tells You This: {c['headline']}")
+                    for c in _fallback_clips(proj, path, segs, proj.outputs.viral, proj.outputs.shorts_max_seconds, avoid)]
+        else:
+            clips = llm.pick_shorts(proj, lines, proj.outputs.shorts, proj.outputs.shorts_max_seconds, removals) \
+                or _fallback_clips(proj, path, segs, proj.outputs.shorts, proj.outputs.shorts_max_seconds, removals)
         meta_f.write_text(json.dumps(clips, indent=1))
     P = len(proj.people); results = []
     for n, c in enumerate(clips, 1):
         try:
-            r = _one_short(proj, sync, fc, path, gains, final_audio, words, out_dir, P, n, c, log)
+            r = _one_short(proj, sync, fc, path, gains, final_audio, words, out_dir, P, n, c, log, "Viral" if viral else "Short")
         except Exception as e:                       # one bad clip never costs the whole edit
             log(f"short {n}: skipped ({str(e).splitlines()[0][:160]})"); continue
         if r:
@@ -197,13 +205,13 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
     return results
 
 
-def _one_short(proj, sync, fc, path, gains, final_audio, words, out_dir, P, n, c, log):
+def _one_short(proj, sync, fc, path, gains, final_audio, words, out_dir, P, n, c, log, prefix="Short"):
     if True:
         sn = snap_clip(c, words, proj.outputs.shorts_max_seconds)
         if not sn:
             return None
         a, b = sn; a = round((a - 0.1) * FPS) / FPS; b = round((b + 0.3) * FPS) / FPS
-        tmp = proj.work_dir / f"short{n:02d}"; tmp.mkdir(exist_ok=True)
+        tmp = proj.work_dir / f"{prefix.lower()}{n:02d}"; tmp.mkdir(exist_ok=True)
         edl = []
         for t0, t1, sp in speakers.turns(path, P, a, b, 1.5):
             pid = proj.people[sp].id
@@ -228,7 +236,7 @@ def _one_short(proj, sync, fc, path, gains, final_audio, words, out_dir, P, n, c
         nametag_png(proj.people[who].name, titles.subtitle(proj, who), tmp / "tag.png", lt)
         vig = vignette_png(proj.work_dir / "short_vignette.png"); t_out = min(4.6, dur - 0.5)
         slug = re.sub(r"[^A-Za-z0-9]+", "_", c["headline"]).strip("_")[:40]
-        f = out_dir / f"Short{n:02d}_{slug}.mp4"
+        f = out_dir / f"{prefix}{n:02d}_{slug}.mp4"
         loop = lambda p: ["-loop", "1", "-t", f"{dur:.3f}", "-framerate", str(FPS), "-i", str(p)]
         run(["ffmpeg", "-v", "error", "-y", "-i", str(v), "-i", str(aw)] + loop(vig) + loop(tmp / "head.png") + loop(tmp / "tag.png") + ["-filter_complex",
              f"[4:v]format=rgba,fade=t=in:st=0.25:d=0.3:alpha=1,fade=t=out:st={t_out:.2f}:d=0.35:alpha=1[tag];"
@@ -238,5 +246,6 @@ def _one_short(proj, sync, fc, path, gains, final_audio, words, out_dir, P, n, c
              "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-pix_fmt", "yuv420p", "-r", str(FPS), "-c:a", "aac", "-b:a", "192k",
              "-shortest", "-movflags", "+faststart", str(f)])
         text = " ".join(w[2] for w in cw)
-        log(f"short {n}: {nf/FPS:.0f}s  {c['headline']}")
-        return {"n": n, "file": str(f), "headline": titlecase(c["headline"]), "start": a, "end": b, "seconds": round(nf / FPS, 1), "text": text}
+        log(f"{prefix.lower()} {n}: {nf/FPS:.0f}s  {c['headline']}")
+        return {"n": n, "file": str(f), "headline": titlecase(c["headline"]), "start": a, "end": b, "seconds": round(nf / FPS, 1), "text": text,
+                "format": c.get("format", ""), "why": c.get("why", "")}

@@ -21,7 +21,7 @@ import LowerThirds, { type LTStyle } from "@/components/LowerThirds";
 
 const KIND_LABEL: Record<string, string> = {
   episode: "Full episode", part: "Full-quality parts", trailer: "Trailer", short: "Shorts",
-  transcript: "Transcript", srt: "YouTube captions (.srt)", post_captions: "Post captions", youtube: "YouTube title & description", clips_zip: "All clips (.zip)", inspect: "Camera check",
+  transcript: "Transcript", srt: "YouTube captions (.srt)", post_captions: "Post captions", youtube: "YouTube title & description", clips_zip: "All clips (.zip)", viral: "Viral clips", viral_meta: "Viral clip details", inspect: "Camera check",
 };
 
 export default function ProjectPage({ params }: { params: { id: string } }) {
@@ -40,7 +40,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const [preview, setPreview] = useState({ start: 10, end: 12 });
   const [saved, setSaved] = useState("");
   const [tab, setTab] = useState<"results" | "setup" | null>(null);
-  const [tab2, setTab2] = useState<"clips" | "trailer" | "youtube" | "settings" | null>(null);
+  const [tab2, setTab2] = useState<"clips" | "viral" | "trailer" | "youtube" | "settings" | null>(null);
   const [tl, setTl] = useState<{ keep: [number, number][]; fps: number; shots: [string, number][] } | null>(null);
   const [acct, setAcct] = useState<Account | null>(null);
   const [notice, setNotice] = useState("");
@@ -116,7 +116,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   // transcript, captions and post captions are shown on the page, not just offered as files
   const [texts, setTexts] = useState<Record<string, string>>({});
   useEffect(() => {
-    const want = shown.filter((d) => ["transcript", "srt", "post_captions", "youtube"].includes(d.kind) && urls[d.id] && texts[d.id] === undefined);
+    const want = shown.filter((d) => ["transcript", "srt", "post_captions", "youtube", "viral_meta"].includes(d.kind) && urls[d.id] && texts[d.id] === undefined);
     if (!want.length) return;
     setTexts((t) => ({ ...t, ...Object.fromEntries(want.map((d) => [d.id, ""])) }));
     want.forEach((d) => fetch(urls[d.id]).then((r) => (r.ok ? r.text() : "")).then((s) => setTexts((t) => ({ ...t, [d.id]: s }))).catch(() => {}));
@@ -263,6 +263,10 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const totalFrames = (tl?.shots ?? []).reduce((n, [, f]) => n + f, 0);
   const lookName: Record<string, string> = { cinematic: "Cameras matched, cinematic grade", natural: "Cameras matched, natural color", punchy: "Cameras matched, punchy grade", none: "White balance matched" };
   const clipsG = outputs.find((g) => g.kind === "short");
+  const viralG = outputs.find((g) => g.kind === "viral");
+  const vmDel = latest("viral_meta");
+  const viralMeta: { file: string; format: string; hook: string; why: string; caption: string; seconds: number }[] =
+    (() => { try { return vmDel && texts[vmDel.id] ? JSON.parse(texts[vmDel.id]) : []; } catch { return []; } })();
   const trailer = latest("trailer");
   const zip = latest("clips_zip");
   const curT = (tab2 ?? "clips");
@@ -568,7 +572,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         </div>
 
         <div className="tabs" role="tablist" aria-label="Episode sections">
-          {([["clips", "Clips", clipsG?.items.length], ["trailer", "Trailer", undefined], ["youtube", "YouTube & captions", undefined], ["settings", "Settings", undefined]] as const).map(([k, label, n]) => (
+          {([["clips", "Clips", clipsG?.items.length], ["viral", "Viral clips", viralG?.items.length], ["trailer", "Trailer", undefined], ["youtube", "YouTube & captions", undefined], ["settings", "Settings", undefined]] as const).map(([k, label, n]) => (
             <button key={k} role="tab" aria-selected={curT === k} onClick={() => setTab2(k)}>{label}{n ? <span className="n">{n}</span> : null}{k === "settings" && unapplied ? <span className="n" style={{ color: "var(--amber)" }}>· changed</span> : null}</button>
           ))}
         </div>
@@ -594,6 +598,27 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
             })}
           </div>
         </>) : <p className="muted">{working ? "Clips appear here one by one as they're made." : "No clips in this edit."}</p>)}
+
+        {curT === "viral" && (viralG ? (<>
+          <p className="muted" style={{ marginTop: 0 }}>Extra clips built around hook formats that are breaking out on TikTok and Instagram right now. Each one opens on a moment that pays off its hook.</p>
+          <div className="clips">
+            {viralG.items.map((d, i) => {
+              const m = viralMeta.find((x) => x.file === d.storage_path.split("/").pop());
+              return (
+                <div className="clip" key={d.id}>
+                  {urls[d.id] ? <LazyVideo src={urls[d.id]} /> : <div className="ph" />}
+                  {m?.format && <div style={{ marginTop: 12 }}><span className="pill" style={{ color: "var(--green)", borderColor: "rgba(52,211,153,.35)" }}>{m.format}</span></div>}
+                  <div style={{ fontWeight: 600, marginTop: 8 }}>{m?.hook ?? clipTitle(d.title.replace(/^Viral\d+_?/i, ""), i)}</div>
+                  {m?.why && <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>{m.why}</div>}
+                  <div className="acts">
+                    {m?.caption ? <CopyButton text={m.caption} label="Copy caption" /> : <span />}
+                    {urls[`dl:${d.id}`] && <a className="btn raised" href={urls[`dl:${d.id}`]} aria-label={`Download viral clip ${i + 1}`}><Icon name="download" size={18} /></a>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>) : <p className="muted">{working ? "Viral clips are made after the regular clips." : "No viral clips in this edit yet. They're made with every new edit (Settings › Update edit)."}</p>)}
 
         {curT === "trailer" && (trailer && urls[trailer.id] ? (
           <div style={{ maxWidth: 900 }}>

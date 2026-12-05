@@ -41,7 +41,7 @@ class Status:
 def invalidate(proj: Project, stage: str) -> None:
     """Drop cached results from `stage` onward."""
     names = {"edit": ["edl.json"], "audio": ["audio/master_final.wav", "audio/master_leveled_pre.wav", "audio/mixed48.wav"],
-             "episode": ["episode"], "trailer": ["trailer"], "shorts": ["shorts.json"] + [f"short{i:02d}" for i in range(1, 51)],
+             "episode": ["episode"], "trailer": ["trailer"], "shorts": ["shorts.json", "viral.json"] + [f"short{i:02d}" for i in range(1, 51)] + [f"viral{i:02d}" for i in range(1, 51)],
              "speakers": ["speakers.npy"], "faces": [f"faces_{c.id}.npz" for c in proj.cameras],
              "transcribe": ["transcript.json"], "sync": ["sync.json"], "color": ["color.json", "grade.json"]}
     for st in STAGES[STAGES.index(stage):]:
@@ -88,15 +88,17 @@ def _drop_cut_clips(proj: Project, removals, log) -> None:
         spans = [(float(b.get("start", b.get("t0", 0))), float(b.get("end", b.get("t1", 0)))) for b in bites if isinstance(b, dict)]
         if any(hit(a, b) for a, b in spans):
             shutil.rmtree(proj.work_dir / "trailer", ignore_errors=True); log("trailer: a bite was cut from the episode - re-picking")
-    sj = proj.work_dir / "shorts.json"
-    if sj.exists():
+    for name, pre in (("shorts.json", "short"), ("viral.json", "viral")):
+        sj = proj.work_dir / name
+        if not sj.exists():
+            continue
         clips = json.loads(sj.read_text())
         keep = [c for c in clips if not hit(float(c.get("start", 0)), float(c.get("end", 0)))]
         if len(keep) < len(clips):
             sj.write_text(json.dumps(keep, indent=1))
             for i in range(1, 51):
-                shutil.rmtree(proj.work_dir / f"short{i:02d}", ignore_errors=True)
-            log(f"shorts: {len(clips) - len(keep)} clip(s) contained cut content - dropped")
+                shutil.rmtree(proj.work_dir / f"{pre}{i:02d}", ignore_errors=True)
+            log(f"{pre} clips: {len(clips) - len(keep)} contained cut content - dropped")
 
 
 def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
@@ -198,18 +200,37 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
         except Exception as e:
             S.log(f"shorts: skipped ({str(e).splitlines()[0][:160]})"); clips = []
         out["shorts"] = [c["file"] for c in clips]; S.output("shorts", out["shorts"])
+    viral = []
+    if want("shorts") and proj.outputs.viral:           # extra clips built around proven viral hook formats
+        try:
+            viral = shorts.build(proj, sy, fc, path, segs, gains, final_master, removals, S.log, viral=True,
+                                 avoid_extra=[(c["start"], c["end"]) for c in clips],
+                                 on_clip=lambda done: S.output("viral", [c["file"] for c in done]))
+        except Exception as e:
+            S.log(f"viral clips: skipped ({str(e).splitlines()[0][:160]})"); viral = []
+        if viral:
+            out["viral"] = [c["file"] for c in viral]; S.output("viral", out["viral"])
+            caps = (llm.post_captions(proj, viral) if proj.outputs.post_captions else None) or [f"{c['headline']}\n\nWatch the full conversation: [link]" for c in viral]
+            mf = proj.out_dir / "viral" / "Viral_Clips.json"          # hook format, hook, why and caption per clip, for the app
+            mf.write_text(json.dumps([{"n": c["n"], "file": Path(c["file"]).name, "format": c["format"], "hook": c["headline"],
+                                       "why": c["why"], "seconds": c["seconds"], "caption": cap} for c, cap in zip(viral, caps)], indent=1))
+            out["viral_meta"] = str(mf); S.output("viral_meta", str(mf))
     if want("post_captions") and proj.outputs.post_captions and clips:
         S.stage("post_captions")
         caps = llm.post_captions(proj, clips) or [f"{c['headline']}\n\nWatch the full conversation: [link]" for c in clips]
         f = proj.out_dir / "shorts" / "Post_Captions.txt"
         f.write_text("\n\n".join(f"--- SHORT {c['n']}: {c['headline']} ---\n{cap}" for c, cap in zip(clips, caps)))
         out["post_captions"] = str(f); S.output("post_captions", str(f))
-    if clips:                                         # every clip (and its post captions) in one download
+    if clips or viral:                                # every clip (and its post captions) in one download
         import zipfile
         z = proj.out_dir / f"{proj.name}_Clips.zip"
         with zipfile.ZipFile(z, "w", zipfile.ZIP_STORED) as zf:      # videos don't compress further
             for c in clips:
                 zf.write(c["file"], Path(c["file"]).name)
+            for c in viral:
+                zf.write(c["file"], f"Viral/{Path(c['file']).name}")
+            if out.get("viral_meta"):
+                zf.write(out["viral_meta"], "Viral/Viral_Clips.json")
             if out.get("post_captions"):
                 zf.write(out["post_captions"], Path(out["post_captions"]).name)
         out["clips_zip"] = str(z); S.output("clips_zip", str(z))

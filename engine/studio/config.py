@@ -94,7 +94,8 @@ class Outputs:
     transcript: bool = True
     srt: bool = True
     post_captions: bool = True
-    youtube: bool = True                   # YouTube title + description with chapters
+    youtube: bool = True
+    viral: int = 5                         # extra clips built around proven viral hook formats (0 = none)                   # YouTube title + description with chapters
     lower_thirds: dict = field(default_factory=dict)   # {on, name_color, accent, sub_color, box, box_opacity, position}
 
 

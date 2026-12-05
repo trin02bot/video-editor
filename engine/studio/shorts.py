@@ -174,6 +174,16 @@ def caption_ass(words, out: Path, accent=(47, 139, 255), style: str = "pop") -> 
     return out
 
 
+def _score(c: dict, cw: list, secs: float) -> dict:
+    """Virality score + reasons: the model's when it gave them, otherwise a rough read of pace, questions and length."""
+    if c.get("score"):
+        return {"score": int(max(1, min(100, c["score"]))), "hook": c.get("hook", ""), "emotion": c.get("emotion", ""), "quote": c.get("quote", "")}
+    text = " ".join(w[2] for w in cw); wps = len(cw) / max(secs, 1)
+    s = 45 + min(15, max(0, (wps - 2.0) * 12)) + min(10, text.count("?") * 4 + text.count("!") * 3) - min(15, abs(secs - 45) / 3)
+    first = text.split(".")[0][:90]
+    return {"score": int(max(20, min(75, s))), "hook": f"Opens on: {first}" if first else "", "emotion": "", "quote": ""}
+
+
 def _fallback_clips(proj, path, segs, n, max_s, avoid):
     """Without an LLM: longest single-speaker stretches (guests first), sentence-aligned."""
     P = len(proj.people); a0, a1 = proj.limit or (0, segs[-1]["end"] if segs else 0)
@@ -202,7 +212,7 @@ def snap_clip(c, words, max_s):
 
 
 def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removals, log=print, on_clip=None,
-          viral: bool = False, avoid_extra: list | None = None) -> list[dict]:
+          viral: bool = False, avoid_extra: list | None = None, on_plan=None) -> list[dict]:
     """Regular clips, or (viral=True) clips built around proven hook formats, avoiding the regular ones."""
     out_dir = proj.out_dir / ("viral" if viral else "shorts"); out_dir.mkdir(exist_ok=True)
     meta_f = proj.work_dir / ("viral.json" if viral else "shorts.json")
@@ -221,7 +231,17 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
                 or _fallback_clips(proj, path, segs, proj.outputs.shorts, proj.outputs.shorts_max_seconds, removals)
         meta_f.write_text(json.dumps(clips, indent=1))
     P = len(proj.people); results = []
-    for n, c in enumerate(clips, 1):
+    skip = [(float(x.get("start", 0)), float(x.get("end", 0))) for x in (proj.outputs.skip_clips or [])]
+    clips_n = [(n, c) for n, c in enumerate(clips, 1)
+               if not any(abs(float(c["start"]) - x) < 1.5 and abs(float(c["end"]) - y) < 1.5 for x, y in skip)]
+    if len(clips_n) < len(clips):
+        log(f"{'viral' if viral else 'shorts'}: {len(clips) - len(clips_n)} clip(s) skipped at your request")
+    if on_plan:                                       # framing check: a still of each vertical clip before it renders
+        try:
+            on_plan(_plan(proj, sync, fc, path, words, clips_n, out_dir, P, "Viral" if viral else "Short"))
+        except Exception as e:
+            log(f"framing stills: skipped ({str(e).splitlines()[0][:160]})")
+    for n, c in clips_n:
         try:
             r = _one_short(proj, sync, fc, path, gains, final_audio, words, out_dir, P, n, c, log, "Viral" if viral else "Short")
         except Exception as e:                       # one bad clip never costs the whole edit
@@ -231,6 +251,29 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
             if on_clip:
                 on_clip(list(results))
     return results
+
+
+def _plan(proj, sync, fc, path, words, clips_n, out_dir, P, prefix) -> tuple[Path, list[str]]:
+    """One vertical still per clip (first speaker, the crop the clip will use) + a plan file, so the
+    user can check framing and skip clips while they render."""
+    sd = out_dir / "stills"; sd.mkdir(exist_ok=True); plan, stills = [], []
+    for n, c in clips_n:
+        sn = snap_clip(c, words, proj.outputs.shorts_max_seconds)
+        if not sn:
+            continue
+        a, b = sn; turns = speakers.turns(path, P, a, b, 1.5)
+        t0, t1, sp = turns[0] if turns else (a, b, 0); pid = proj.people[sp].id
+        cam = framing.best_camera_for(proj, pid, t0, t1, sync) or proj.master.id
+        x, y, w, h = framing.vertical(proj, fc, cam, pid, t0, t1)
+        k = int(round((t0 + min(1.5, (t1 - t0) / 2)) * FPS))
+        inp, pre = render.source_args(proj, sync, cam, k, k + 1)
+        f = sd / f"{prefix}{n:02d}_frame.jpg"
+        run(["ffmpeg", "-v", "error", "-y"] + inp + ["-frames:v", "1", "-vf", f"{pre}crop={w}:{h}:{x}:{y},scale=540:960", "-q:v", "3", str(f)])
+        stills.append(str(f))
+        plan.append({"n": n, "kind": prefix.lower(), "headline": titlecase(c["headline"]), "start": float(c["start"]), "end": float(c["end"]),
+                     "still": f.name, "score": c.get("score"), "why": c.get("why", "")})
+    pf = sd / f"{prefix}_Plan.json"; pf.write_text(json.dumps(plan, indent=1))
+    return pf, stills
 
 
 def _one_short(proj, sync, fc, path, gains, final_audio, words, out_dir, P, n, c, log, prefix="Short"):
@@ -276,4 +319,4 @@ def _one_short(proj, sync, fc, path, gains, final_audio, words, out_dir, P, n, c
         text = " ".join(w[2] for w in cw)
         log(f"{prefix.lower()} {n}: {nf/FPS:.0f}s  {c['headline']}")
         return {"n": n, "file": str(f), "headline": titlecase(c["headline"]), "start": a, "end": b, "seconds": round(nf / FPS, 1), "text": text,
-                "format": c.get("format", ""), "why": c.get("why", "")}
+                "format": c.get("format", ""), "why": c.get("why", ""), **_score(c, cw, nf / FPS)}

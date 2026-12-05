@@ -234,6 +234,37 @@ def save_words(job, path: str) -> None:
     r.raise_for_status()
 
 
+def export_excerpt(job):
+    """Cut [start, end] (seconds on the finished episode) out of the latest episode file, frame-exact, and deliver it.
+    Reads the episode over HTTP (range requests), so nothing big is downloaded and raw footage isn't needed."""
+    import re, subprocess, tempfile
+    params = job.get("params") or {}
+    a, b = float(params.get("start", 0)), float(params.get("end", 0))
+    try:
+        if b - a < 0.5:
+            raise ValueError("Pick a part that's at least half a second long.")
+        r = http.get(f"{URL}/rest/v1/deliverables", params={"project_id": f"eq.{job['project_id']}", "kind": "eq.episode",
+                                                          "order": "created_at.desc", "limit": "1", "select": "storage_path"})
+        r.raise_for_status(); rows = r.json()
+        if not rows:
+            raise ValueError("There's no finished episode to export from yet.")
+        update("jobs", job["id"], stage="exporting", progress=0.1)
+        name = re.sub(r"[^A-Za-z0-9]+", "_", params.get("title") or f"Part_{int(a // 60)}m{int(a % 60):02d}s").strip("_")[:60] or "Part"
+        out = Path(tempfile.mkdtemp()) / f"{name}.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{a:.3f}", "-i", signed_url("deliverables", rows[0]["storage_path"]),
+                        "-t", f"{b - a:.3f}", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", str(out)], check=True, capture_output=True, timeout=3600)
+        org = select("projects", id=job["project_id"])[0]["org_id"]
+        dest = f"{org}/{job['project_id']}/{job['id']}/{out.name}"
+        upload("deliverables", dest, out, "video/mp4")
+        insert("deliverables", project_id=job["project_id"], job_id=job["id"], kind="excerpt", title=out.stem, storage_path=dest, bytes=out.stat().st_size)
+        update("jobs", job["id"], status="done", stage="done", progress=1.0, finished_at="now()")
+    except Exception as e:
+        msg = str(e) if isinstance(e, ValueError) else "The export didn't work. Try again."
+        print("excerpt failed:", e, flush=True)
+        update("jobs", job["id"], status="failed", finished_at="now()", error=msg)
+
+
 def handle(job):
     busy = [j for j in select("jobs", project_id=job["project_id"], status="running") if j["id"] != job["id"]]
     if job["kind"] == "delete":                       # delete the whole project (rows cascade, this job included)
@@ -242,6 +273,8 @@ def handle(job):
             return
         cleanup.delete_project(cleanup._http(), job["project_id"], DATA)
         return
+    if job["kind"] == "excerpt":                      # export one part of the finished episode as its own video
+        export_excerpt(job); return
     if busy and job["kind"] not in ("inspect", "audio_check"):      # same episode already being edited on another machine
         update("jobs", job["id"], status="failed", finished_at="now()",
                error="Skipped: this episode is already being edited. Wait for that edit to finish.")

@@ -136,8 +136,8 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
 
   if (!p) return <p className="muted">Loading…</p>;
   // the job to show: the one actually working, else the latest that wasn't a skipped duplicate click
-  const job = jobs.find((j) => j.status === "running") ?? jobs.find((j) => j.status === "queued")
-    ?? jobs.find((j) => !(j.error ?? "").startsWith("Skipped:"));
+  const job = jobs.find((j) => j.kind !== "excerpt" && j.status === "running") ?? jobs.find((j) => j.kind !== "excerpt" && j.status === "queued")
+    ?? jobs.find((j) => j.kind !== "excerpt" && !(j.error ?? "").startsWith("Skipped:"));
   const inspect = dels.filter((d) => d.kind === "inspect");
   const video = cams.filter((c) => (c.kind ?? "video") === "video");
   const audioTracks = cams.filter((c) => c.kind === "audio");
@@ -164,7 +164,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
     setConfirmDelete(false);
     await saveProject({ footage_delete_at: new Date().toISOString() } as Partial<Project>);
   }
-  const working = jobs.some((j) => j.status === "queued" || j.status === "running");
+  const working = jobs.some((j) => j.kind !== "excerpt" && (j.status === "queued" || j.status === "running"));   // exporting a part never blocks editing
   async function queue(kind: string, params: Record<string, unknown> = {}) {
     if (working) return;                                  // one job per episode at a time
     if ((kind === "full" || kind === "redo") && !params.only) params = { ...params, settings: settingsSnapshot(p!, cams, people) };
@@ -199,7 +199,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const hasEdit = dels.some((d) => d.kind === "episode") || jobs.some((j) => j.kind === "full" && j.status !== "failed" && !(j.error ?? "").startsWith("Skipped:"));
   const snap = lastEditSnapshot(jobs);
   const unapplied = hasEdit && !!snap && snap !== settingsSnapshot(p, cams, people);
-  const latestJob = jobs.find((j) => !(j.error ?? "").startsWith("Skipped:"));
+  const latestJob = jobs.find((j) => j.kind !== "excerpt" && !(j.error ?? "").startsWith("Skipped:"));
   const failed = !working && latestJob?.status === "failed" ? latestJob : null;
   const inspected = inspect.length > 0;
   const unfinished = files.filter((f) => !f.uploaded && f.storage_path);

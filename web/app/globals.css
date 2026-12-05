@@ -189,3 +189,40 @@ details.dl-menu > summary { list-style: none; } details.dl-menu > summary::-webk
 .rtrack .played { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(59, 139, 255, .25); border-radius: 8px 0 0 8px; }
 .rtrack .mk { position: absolute; top: 4px; bottom: 4px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--amber); }
 .rtrack .ph { position: absolute; top: -3px; bottom: -3px; width: 2px; background: #fff; }
+
+/* ---------- CapCut-style editor ---------- */
+.cap { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
+.cap-preview { position: relative; background: #000; max-height: 62vh; display: flex; justify-content: center; cursor: pointer; }
+.cap-preview video { max-height: 62vh; width: auto !important; max-width: 100%; }
+.cap-flag { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: rgba(255, 90, 110, .9); color: #fff; font-weight: 600; font-size: 13px; padding: 4px 12px; border-radius: 999px; }
+.cap-bar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.cap-transport { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 8px 16px; border-top: 1px solid var(--line); gap: 8px; }
+.cap-transport > :last-child { justify-self: end; }
+.cap-transport .quiet { min-height: 40px; padding: 0 10px; font-size: 22px; }
+.cap-play { width: 48px; height: 48px; border-radius: 50%; padding: 0; background: var(--text); color: #06101F; border-color: var(--text); }
+.cap-tl { position: relative; border-top: 1px solid var(--line); background: #0A0E15; }
+.cap-scroll { overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; cursor: pointer; }
+.cap-ruler { position: absolute; top: 0; height: 24px; right: 0; }
+.cap-ruler span { position: absolute; top: 4px; font: 11px var(--f-mono); color: var(--dim); transform: translateX(-50%); white-space: nowrap; }
+.cap-ruler span::after { content: ""; position: absolute; left: 50%; top: 16px; width: 1px; height: 5px; background: var(--line-strong); }
+.cap-track { position: absolute; height: 56px; }
+.cap-track.tags { height: 34px; }
+.cap-seg { position: absolute; top: 0; bottom: 0; border-radius: 8px; overflow: hidden; background: #1A2436; border: 2px solid #0A0E15; }
+.cap-seg i { position: absolute; top: 0; bottom: 0; opacity: .85; }
+.cap-seg b { position: absolute; left: 8px; bottom: 5px; font: 600 11px var(--f-mono); color: rgba(255,255,255,.85); text-shadow: 0 1px 2px #000; }
+.cap-seg.on { border-color: #fff; box-shadow: 0 0 0 1px #fff inset; z-index: 2; }
+.cap-seg.gone { background: repeating-linear-gradient(45deg, rgba(255,90,110,.35) 0 6px, rgba(255,90,110,.12) 6px 12px); }
+.cap-seg.gone b { color: #FFB3BD; }
+.cap-tag { position: absolute; top: 0; bottom: 0; border-radius: 6px; background: rgba(255, 209, 102, .85); color: #2A1F00; font: 600 12px var(--f-ui); padding: 0 8px; display: flex; align-items: center; overflow: hidden; white-space: nowrap; cursor: pointer; }
+.cap-tag.on { outline: 2px solid #fff; }
+.cap-playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; }
+.cap-playhead::before { content: ""; position: absolute; top: 0; left: -5px; border: 6px solid transparent; border-top-color: #fff; }
+.cap-labels span { position: absolute; left: 8px; top: 34px; font-size: 11px; color: var(--dim); pointer-events: none; }
+.cap-tools { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); overflow-x: auto; min-height: 76px; }
+.cap-tools .tool { flex-direction: column; gap: 4px; min-width: 76px; min-height: 60px; padding: 6px 10px; background: transparent; border: 0; color: var(--text); font: 500 12px var(--f-ui); border-radius: 10px; }
+.cap-tools .tool:hover:not(:disabled) { background: var(--raised); filter: none; }
+.cap-tools .danger-tool { color: var(--red); }
+.cap-tools .hint { color: var(--muted); font-size: 13px; margin-left: 12px; }
+.cap-tools .what { font-weight: 600; margin-right: 8px; white-space: nowrap; }
+.cap-tools input { min-height: 40px; }
+@media (max-width: 900px) { .cap-tools .hint { display: none; } .cap-tools .tool { min-width: 64px; } }

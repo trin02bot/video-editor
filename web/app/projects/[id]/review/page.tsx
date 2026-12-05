@@ -33,6 +33,7 @@ export default function Review({ params }: { params: { id: string } }) {
   const [busy, setBusy] = useState(false);
   const [kitName, setKitName] = useState("");
   const [exportUrl, setExportUrl] = useState("");
+  const [shared, setShared] = useState("");
 
   async function load() {
     const [a, d, tr, n, j] = await Promise.all([
@@ -98,6 +99,15 @@ export default function Review({ params }: { params: { id: string } }) {
     await supabase.from("projects").update({ review_status: "changes" }).eq("id", p!.id);
     setDone("sent"); setBusy(false); load();
   }
+  async function shareLink() {
+    const { data: ex } = await supabase.from("review_links").select("token").eq("project_id", p!.id).is("revoked_at", null).gt("expires_at", new Date().toISOString()).order("created_at", { ascending: false }).limit(1);
+    let tok = ex?.[0]?.token as string | undefined;
+    if (!tok) { const { data } = await supabase.from("review_links").insert({ project_id: p!.id, created_by: acct?.userId ?? null }).select("token").single(); tok = data?.token; }
+    if (!tok) { setShared("Couldn't make a link"); return; }
+    const url = `${location.origin}/r/${tok}`;
+    try { await navigator.clipboard.writeText(url); setShared("Link copied"); } catch { window.prompt("Copy this review link:", url); setShared("Link ready"); }
+    setTimeout(() => setShared(""), 4000);
+  }
   async function approve() {
     setBusy(true);
     await supabase.from("projects").update({ review_status: "approved", approved_at: new Date().toISOString() }).eq("id", p!.id);
@@ -126,6 +136,7 @@ export default function Review({ params }: { params: { id: string } }) {
         <span className="row" style={{ gap: 10 }}>
           <Link className="btn ghost" href={`/projects/${p.id}/edit`}><Icon name="scissors" size={18} />Edit video</Link>
           {exportUrl && <a className="btn ghost" href={exportUrl}><Icon name="download" size={18} />Export episode</a>}
+          <button className="ghost" onClick={shareLink}><Icon name="copy" size={18} />{shared || "Share review link"}</button>
         </span>
       </div>
 

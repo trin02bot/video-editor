@@ -111,6 +111,13 @@ def cleanup():
         data.commit()
 
 
+@app.function(image=light_image, secrets=secrets, schedule=modal.Period(minutes=5), timeout=55 * 60)
+def social():
+    """Connect accounts, post what's due, refresh view counts (see studio/social.py)."""
+    from studio import social as s
+    s.tick()
+
+
 @app.local_entrypoint()
 def main():
     """`modal run modal_app.py` processes whatever is queued right now, without waiting for the schedule."""

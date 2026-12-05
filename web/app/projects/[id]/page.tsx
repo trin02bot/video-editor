@@ -10,6 +10,7 @@ import LazyVideo from "@/components/LazyVideo";
 import DownloadAll from "@/components/DownloadAll";
 import Processing from "@/components/Processing";
 import CaptionStyles from "@/components/CaptionStyles";
+import { PostsList, PublishDialog } from "@/components/Publishing";
 import { FramingCheck, Score, type PlanItem, type Reasons } from "@/components/ClipExtras";
 import { projectStatus, episodeStatus, clock } from "@/lib/status";
 import { errorFix, friendlyError, lastEditSnapshot, settingsSnapshot } from "@/lib/guide";
@@ -42,7 +43,8 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const [preview, setPreview] = useState({ start: 10, end: 12 });
   const [saved, setSaved] = useState("");
   const [tab, setTab] = useState<"results" | "setup" | null>(null);
-  const [tab2, setTab2] = useState<"clips" | "viral" | "trailer" | "youtube" | "settings" | null>(null);
+  const [tab2, setTab2] = useState<"clips" | "viral" | "trailer" | "youtube" | "posts" | "settings" | null>(null);
+  const [pub, setPub] = useState<{ d: Deliverable; clipTitle: string; caption: string; title?: string } | null>(null);
   const [tl, setTl] = useState<{ keep: [number, number][]; fps: number; shots: [string, number][] } | null>(null);
   const [acct, setAcct] = useState<Account | null>(null);
   const [notice, setNotice] = useState("");
@@ -336,6 +338,8 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         </div>
       )}
       {notice && <p className="bad" role="alert">{notice}</p>}
+      {pub && acct && <PublishDialog orgId={acct.org.id} projectId={p.id} deliverable={pub.d} clipTitle={pub.clipTitle} caption={pub.caption} title={pub.title}
+        onClose={(ok) => { setPub(null); if (ok) setTab2("posts"); }} />}
       {working && job && <Processing job={job} admin={admin} />}
       {rough && urls[rough.id] && (working || !eDel || rough.job_id !== eDel.job_id) && (
         <div className="card" style={{ marginTop: 16 }}>
@@ -607,7 +611,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         </div>
 
         <div className="tabs" role="tablist" aria-label="Episode sections">
-          {([["clips", "Clips", clipsG?.items.length], ["viral", "Viral clips", viralG?.items.length], ["trailer", "Trailer", undefined], ["youtube", "YouTube & captions", undefined], ["settings", "Settings", undefined]] as const).map(([k, label, n]) => (
+          {([["clips", "Clips", clipsG?.items.length], ["viral", "Viral clips", viralG?.items.length], ["trailer", "Trailer", undefined], ["youtube", "YouTube & captions", undefined], ["posts", "Posts", undefined], ["settings", "Settings", undefined]] as const).map(([k, label, n]) => (
             <button key={k} role="tab" aria-selected={curT === k} onClick={() => setTab2(k)}>{label}{n ? <span className="n">{n}</span> : null}{k === "settings" && unapplied ? <span className="n" style={{ color: "var(--amber)" }}>· changed</span> : null}</button>
           ))}
         </div>
@@ -633,7 +637,10 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
                   <Score score={sm?.score} reasons={sm?.reasons} why={sm?.why} />
                   <div className="acts">
                     {cap ? <CopyButton text={cap} label="Copy caption" /> : <span />}
-                    {urls[`dl:${d.id}`] && <a className="btn raised" href={urls[`dl:${d.id}`]} aria-label={`Download ${clipTitle(d.title, i)}`}><Icon name="download" size={18} /></a>}
+                    <span className="row" style={{ gap: 6 }}>
+                      <button className="ghost" onClick={() => setPub({ d, clipTitle: clipTitle(d.title, i), caption: cap ?? clipTitle(d.title, i) })}>Publish</button>
+                      {urls[`dl:${d.id}`] && <a className="btn raised" href={urls[`dl:${d.id}`]} aria-label={`Download ${clipTitle(d.title, i)}`}><Icon name="download" size={18} /></a>}
+                    </span>
                   </div>
                 </div>
               );
@@ -655,7 +662,10 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
                   <Score score={(m as Meta | undefined)?.score} reasons={(m as Meta | undefined)?.reasons} />
                   <div className="acts">
                     {m?.caption ? <CopyButton text={m.caption} label="Copy caption" /> : <span />}
-                    {urls[`dl:${d.id}`] && <a className="btn raised" href={urls[`dl:${d.id}`]} aria-label={`Download viral clip ${i + 1}`}><Icon name="download" size={18} /></a>}
+                    <span className="row" style={{ gap: 6 }}>
+                      <button className="ghost" onClick={() => setPub({ d, clipTitle: m?.hook ?? clipTitle(d.title.replace(/^Viral\d+_?/i, ""), i), caption: m?.caption ?? m?.hook ?? "" })}>Publish</button>
+                      {urls[`dl:${d.id}`] && <a className="btn raised" href={urls[`dl:${d.id}`]} aria-label={`Download viral clip ${i + 1}`}><Icon name="download" size={18} /></a>}
+                    </span>
                   </div>
                 </div>
               );
@@ -670,6 +680,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
           </div>
         ) : <p className="muted">{working ? "The trailer is made after the episode." : "No trailer in this edit."}</p>)}
 
+        {curT === "posts" && <PostsList projectId={p.id} />}
         {curT === "youtube" && (<>
         {thumbs.length > 0 && (
           <div className="card" style={{ marginBottom: 16 }}>
@@ -686,7 +697,10 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         )}
         {yt && (
           <div className="card">
-            <strong>YouTube</strong>
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <strong>YouTube</strong>
+              {eDel && acct && <button className="ghost" onClick={() => setPub({ d: eDel, clipTitle: yt.title, caption: yt.description, title: yt.title })}><Icon name="spark" size={16} />Publish episode</button>}
+            </div>
             <div style={{ marginTop: 12 }}>
               <div className="row" style={{ justifyContent: "space-between", gap: 10 }}>
                 <span className="dim" style={{ fontSize: 12, letterSpacing: ".06em", textTransform: "uppercase" }}>Title · {yt.title.length}/100</span>

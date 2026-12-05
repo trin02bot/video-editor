@@ -12,11 +12,23 @@ export default function Login() {
   const [name, setName] = useState(""); const [invite, setInvite] = useState("");
   const [mode, setMode] = useState<Mode>("in"); const [msg, setMsg] = useState(""); const [ok, setOk] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [team, setTeam] = useState<{ code: string; org: string } | null>(null);   // /login?team=CODE: join someone's studio
 
   // invite links: /login?invite=CODE opens the sign-up form with the code filled in
   useEffect(() => {
     const c = new URLSearchParams(location.search).get("invite");
     if (c) { setInvite(c.toUpperCase()); setMode("up"); }
+    const t = new URLSearchParams(location.search).get("team");
+    if (t) supabase.rpc("team_invite_info", { c: t }).then(async ({ data }) => {
+      if (!data) { setMsg("That team invite is used up or wrong. Ask for a new one."); return; }
+      const { data: u } = await supabase.auth.getUser();
+      if (u.user) {                                       // already have an account: join right away
+        const { error } = await supabase.rpc("join_team", { c: t });
+        if (error) setMsg(error.message.replace(/^(SEATS|TEAM_INVITE): /, "")); else location.href = "/";
+        return;
+      }
+      setTeam({ code: t.toUpperCase(), org: data as string }); setMode("up");
+    });
   }, []);
 
   const say = (m: string, good = false) => { setMsg(m); setOk(good); };
@@ -26,6 +38,12 @@ export default function Login() {
       if (mode === "forgot") {
         const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${location.origin}/reset` });
         return error ? say(error.message) : say("If that email has an account, a link to set a new password is on its way.", true);
+      }
+      if (mode === "up" && team) {
+        const res = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: `${location.origin}/`, data: { full_name: name.trim(), team: team.code } } });
+        if (res.error) return say(/SEATS/.test(res.error.message) ? "That studio has no free seats. Ask its owner to upgrade." : /Database error|TEAM_INVITE/.test(res.error.message) ? "That team invite is used up or wrong." : res.error.message);
+        if (!res.data.session) return say("Check your email to confirm your account.", true);
+        location.href = "/"; return;
       }
       if (mode === "up") {
         const code = invite.trim().toUpperCase();
@@ -55,14 +73,17 @@ export default function Login() {
         <h1 style={{ fontSize: 34 }}>{title}</h1>
         <p className="muted" style={{ marginTop: 0 }}>
           {mode === "forgot" ? "Enter your email and we'll send you a link to set a new password."
+            : mode === "up" && team ? `You're invited to join ${team.org}. Create your account to start working together.`
             : mode === "up" ? `${APP_NAME} is invite-only for now. Enter the invite code you were given.`
               : `Video editing, engineered. Upload your cameras; ${APP_NAME} syncs, cuts and delivers the show.`}
         </p>
         {mode === "up" && (<>
           <label htmlFor="name">Your name</label>
           <input id="name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} required />
-          <label htmlFor="invite">Invite code</label>
-          <input id="invite" className="mono" value={invite} onChange={(e) => setInvite(e.target.value.toUpperCase())} required autoCapitalize="characters" />
+          {!team && (<>
+            <label htmlFor="invite">Invite code</label>
+            <input id="invite" className="mono" value={invite} onChange={(e) => setInvite(e.target.value.toUpperCase())} required autoCapitalize="characters" />
+          </>)}
         </>)}
         <label htmlFor="email">Email</label>
         <input id="email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />

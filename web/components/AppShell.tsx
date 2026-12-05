@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabase";
 import Logo from "./Logo";
 import Icon from "./Icon";
 import { APP_NAME, POWERED_BY, SUPPORT_EMAIL } from "@/lib/brand";
+import { brandOf, loadAccount, type WhiteLabel } from "@/lib/account";
 
 export function Powered() {
   return <div className="powered"><span>Powered by <b>{POWERED_BY}</b></span></div>;
@@ -17,6 +18,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const [name, setName] = useState("");
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const [wl, setWl] = useState<WhiteLabel | null>(null);       // agencies on a white-label plan see their own brand
+  useEffect(() => { if (email) loadAccount().then((a) => setWl(brandOf(a))).catch(() => {}); }, [email]);
   useEffect(() => {
     supabase.auth.getUser().then(({ data }) => { setEmail(data.user?.email ?? null); setName((data.user?.user_metadata?.full_name as string) ?? ""); });
     const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => { setEmail(s?.user?.email ?? null); setName((s?.user?.user_metadata?.full_name as string) ?? ""); });
@@ -27,7 +30,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
     document.addEventListener("click", close); return () => document.removeEventListener("click", close);
   }, []);
   useEffect(() => setOpen(false), [path]);
-  if (path === "/login" || path === "/reset" || path.startsWith("/r/")) return <div className="shell">{children}</div>;
+  if (path === "/login" || path === "/reset" || path.startsWith("/r/") || path === "/welcome") return <div className="shell">{children}</div>;
   const initials = (name || email || "?").split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
   const nav = [
     { href: "/", label: "Shows", on: path === "/" || (path.startsWith("/projects/") && path !== "/projects/new") },
@@ -39,7 +42,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
     <div className="shell">
       <header className="topnav">
         <div className="in">
-          <a href="/" aria-label={`${APP_NAME} home`}><Logo /></a>
+          <a href="/" aria-label={`${wl?.name ?? APP_NAME} home`}>
+            {wl ? <span className="wl-brand" style={{ color: wl.accent }}>{wl.logo_url ? <img src={wl.logo_url} alt="" /> : null}<b>{wl.name}</b></span> : <Logo />}
+          </a>
           <nav className="links" aria-label="Main">
             {nav.map((n) => <a key={n.label} href={n.href} className={n.on ? "active" : ""} aria-current={n.on ? "page" : undefined}>{n.label}</a>)}
           </nav>
@@ -59,7 +64,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
       <main>{children}</main>
-      <footer className="footer"><Powered /></footer>
+      {!wl && <footer className="footer"><Powered /></footer>}
     </div>
   );
 }

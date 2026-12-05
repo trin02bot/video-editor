@@ -317,6 +317,9 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
               </div>
             </details>
             <Link className="btn ghost" href={`/projects/${p.id}/edit`}><Icon name="scissors" size={18} />Edit video</Link>
+            {admin && <button className="ghost" title="Show this episode's before/after on the public landing page" onClick={async () => {
+              await supabase.from("showcase").upsert({ id: 1, project_id: p.id, updated_at: new Date().toISOString() }); setNotice("This episode is now the before/after on the landing page.");
+            }}>Use on landing page</button>}
             <Link className="btn" href={`/projects/${p.id}/review`}>{p.review_status === "approved" ? "Review notes" : "Review & approve"}</Link>
           </div>
         )}

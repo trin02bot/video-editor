@@ -313,7 +313,7 @@ def _one_short(proj, sync, fc, path, gains, final_audio, words, out_dir, P, n, c
              f"[4:v]format=rgba,fade=t=in:st=0.25:d=0.3:alpha=1,fade=t=out:st={t_out:.2f}:d=0.35:alpha=1[tag];"
              f"[3:v]format=rgba,fade=t=in:st=0:d=0.25:alpha=1[hd];"
              f"[0:v][2:v]overlay=0:0[b];[b][hd]overlay=0:150[c];[c][tag]overlay=60:1430:eof_action=pass,"
-             f"ass={tmp/'caps.ass'}:fontsdir={FONT_DIR}[v]", "-map", "[v]", "-map", "1:a",
+             f"ass={tmp/'caps.ass'}:fontsdir={FONT_DIR}{(',' + render.watermark_vf(proj.outputs.watermark, '')) if proj.outputs.watermark else ''}[v]", "-map", "[v]", "-map", "1:a",
              "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-pix_fmt", "yuv420p", "-r", str(FPS), "-c:a", "aac", "-b:a", "192k",
              "-shortest", "-movflags", "+faststart", str(f)])
         text = " ".join(w[2] for w in cw)

@@ -13,7 +13,7 @@ type Ep = { p: Project; job?: Job; thumb?: string; hasEpisode: boolean; clips: n
 
 /** Shows home: one row per show, episodes newest first, like a streaming app. */
 export default function Shows() {
-  const uid = useAuth();
+  const uid = useAuth("/welcome");
   const [acct, setAcct] = useState<Account | null>(null);
   const [kits, setKits] = useState<Kit[]>([]);
   const [eps, setEps] = useState<Ep[] | null>(null);

@@ -184,7 +184,7 @@ def sync_status(job_id: str, status_file: Path, stop: threading.Event):
 
 
 KIND_OF = {"episode": "episode", "trailer": "trailer", "transcript": "transcript", "srt": "srt", "post_captions": "post_captions",
-           "youtube": "youtube", "clips_zip": "clips_zip", "viral_meta": "viral_meta", "rough": "rough"}
+           "youtube": "youtube", "clips_zip": "clips_zip", "viral_meta": "viral_meta", "rough": "rough", "shorts_meta": "shorts_meta", "clip_plan": "clip_plan"}
 CTYPE = {".json": "application/json", ".zip": "application/zip", ".mp4": "video/mp4", ".mov": "video/quicktime", ".txt": "text/plain", ".srt": "application/x-subrip", ".jpg": "image/jpeg"}
 
 
@@ -195,7 +195,7 @@ def publish(job, proj, outputs: dict, done: set | None = None):
     items = []
     for k, v in outputs.items():
         if isinstance(v, list):
-            items += [({"parts": "part", "viral": "viral"}.get(k, "short"), f) for f in v]
+            items += [({"parts": "part", "viral": "viral", "thumbnails": "thumbnail", "stills": "clip_still"}.get(k, "short"), f) for f in v]
         elif v:
             items.append((KIND_OF.get(k, k), v))
     for kind, f in items:

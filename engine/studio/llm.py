@@ -70,11 +70,15 @@ def _num(desc): return {"type": "number", "description": desc}
 def pick_shorts(proj: Project, lines: str, n: int, max_s: float, avoid: list[tuple[float, float]]) -> list[dict] | None:
     schema = {"type": "object", "additionalProperties": False, "required": ["clips"], "properties": {"clips": {
         "type": "array", "items": {"type": "object", "additionalProperties": False,
-                                   "required": ["headline", "start", "end", "why"],
+                                   "required": ["headline", "start", "end", "why", "score", "hook", "emotion", "quote"],
                                    "properties": {"headline": _str("on-screen title, max 7 words, title case, true to the clip"),
                                                   "start": _num("start time in seconds: the start of the first sentence"),
                                                   "end": _num("end time in seconds: the end of the last sentence"),
-                                                  "why": _str("one sentence on why it will perform")}}}}}
+                                                  "why": _str("one sentence on why it will perform"),
+                                                  "score": {"type": "integer", "description": "honest 1-100 estimate of how well this clip will perform on TikTok/Reels/Shorts compared with typical talk-show clips (most land 40-80; 90+ only for exceptional moments)"},
+                                                  "hook": _str("max 12 words: what makes the first 2 seconds stop the scroll"),
+                                                  "emotion": _str("max 8 words: the feeling it delivers (surprise, inspiration, laughter, outrage...)"),
+                                                  "quote": _str("the single most shareable line, verbatim from the transcript, max 18 words")}}}}}
     b = proj.brand
     prompt = (f"Show: {b.show_name}. Guests: {b.guest_line} ({b.guest_subline}).\n"
               f"Pick the {n} best moments for vertical shorts. Each is ONE continuous stretch (no jump cuts), "
@@ -109,12 +113,16 @@ def pick_viral(proj: Project, lines: str, n: int, max_s: float, avoid: list[tupl
     fmts = "\n".join(f"- {f}  (real example: \"{ex}\")" for f, ex in HOOK_FORMATS)
     schema = {"type": "object", "additionalProperties": False, "required": ["clips"], "properties": {"clips": {
         "type": "array", "items": {"type": "object", "additionalProperties": False,
-                                   "required": ["format", "headline", "start", "end", "why"],
+                                   "required": ["format", "headline", "start", "end", "why", "score", "hook", "emotion", "quote"],
                                    "properties": {"format": _str("the hook format used, copied exactly from the list"),
                                                   "headline": _str("the hook, written in that format for this clip; max 10 words; true to the clip"),
                                                   "start": _num("start time in seconds: the start of the first sentence"),
                                                   "end": _num("end time in seconds: the end of the last sentence"),
-                                                  "why": _str("one sentence: how the clip delivers on the hook")}}}}}
+                                                  "why": _str("one sentence: how the clip delivers on the hook"),
+                                                  "score": {"type": "integer", "description": "honest 1-100 estimate of how well this clip will perform on TikTok/Reels/Shorts compared with typical talk-show clips (most land 40-80; 90+ only for exceptional moments)"},
+                                                  "hook": _str("max 12 words: what makes the first 2 seconds stop the scroll"),
+                                                  "emotion": _str("max 8 words: the feeling it delivers (surprise, inspiration, laughter, outrage...)"),
+                                                  "quote": _str("the single most shareable line, verbatim from the transcript, max 18 words")}}}}}
     b = proj.brand
     prompt = (f"Show: {b.show_name}. Guests: {b.guest_line} ({b.guest_subline}).\n"
               f"Make {n} VIRAL vertical clips. Each uses one of these hook formats, which are breaking out on TikTok and "
@@ -181,3 +189,18 @@ def youtube_meta(proj: Project, transcript: str, minutes: float) -> dict | None:
               f"Chapters: 5-12, at real topic changes, first at 0, at least 60 s apart, times taken from the "
               f"transcript.\nHashtags: 3, including the show's.\nTranscript with [mm:ss] times:\n{transcript[:150000]}")
     return _ask(proj, prompt, schema)
+
+
+def thumb_texts(proj: Project, lines: str, n: int = 3) -> list[dict] | None:
+    """Short, bold YouTube-thumbnail text (not the title): 2-5 words, one word to highlight."""
+    schema = {"type": "object", "additionalProperties": False, "required": ["thumbs"], "properties": {"thumbs": {
+        "type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["text", "highlight"],
+                                   "properties": {"text": _str("2-5 words, ALL CAPS is fine, true to the episode, no emojis"),
+                                                  "highlight": _str("the one word from text to color for emphasis")}}}}}
+    b = proj.brand
+    prompt = (f"Write {n} different YouTube thumbnail texts for this episode of {b.show_name} (guest: {b.guest_line}, "
+              f"{b.guest_subline}). Thumbnail text is not the title: 2-5 punchy words that create curiosity next to the guest's "
+              f"face (like 'SHE ALMOST QUIT', 'NOBODY SAW THIS COMING', 'THE REAL REASON'). Each must be honest about what is "
+              f"in the episode. Transcript with timestamps:\n{lines[:120000]}")
+    r = _ask(proj, prompt, schema, max_tokens=2000)
+    return r["thumbs"][:n] if r else None

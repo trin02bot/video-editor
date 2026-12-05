@@ -183,3 +183,134 @@ def beat_score(out_path, total: float, bpm: float, hero_start: float, title_star
     L /= max(1e-6, np.abs(L).max()) / 0.8
     wavfile.write(str(out_path), SR, np.stack([L, L], 1).astype(np.float32))
     return str(out_path)
+
+
+# ---------------------------------------------------------------- one bed per trailer format (all generated, no samples)
+def _bus(total):
+    return np.zeros(int(total * SR) + SR)
+
+
+def _put(buf, x, t0, g=1.0):
+    i0 = int(round(t0 * SR))
+    if i0 < 0 or i0 >= len(buf):
+        return
+    i1 = min(len(buf), i0 + len(x)); buf[i0:i1] += x[:i1 - i0] * g
+
+
+def _t(d):
+    return np.arange(int(d * SR)) / SR
+
+
+def _reverb(x, secs=2.5, mix=0.35, seed=1):
+    r = np.random.default_rng(seed); n = int(secs * SR)
+    ir = r.standard_normal(n) * np.exp(-np.arange(n) / SR * (3.0 / secs)); ir /= np.sqrt((ir ** 2).sum())
+    return x * (1 - mix) + ss.fftconvolve(x, ir)[:len(x)] * mix
+
+
+def _pluck(f, d=1.2, bright=6):
+    t = _t(d); x = sum(np.sin(2 * np.pi * f * k * t) * np.exp(-t * (2.5 + k * bright * 0.4)) / k for k in range(1, 7))
+    return x * np.minimum(1, t * 400)
+
+
+def _piano(f, d=3.0):
+    t = _t(d); x = sum(np.sin(2 * np.pi * f * k * t + k) * np.exp(-t * (0.9 + 0.7 * k)) / (k ** 1.3) for k in range(1, 8))
+    return x * np.minimum(1, t * 300)
+
+
+def _boom(d=2.5, seed=9):
+    r = np.random.default_rng(seed); t = _t(d)
+    sub = np.sin(2 * np.pi * np.cumsum(28 + 70 * np.exp(-t * 7)) / SR) * np.exp(-t * 1.5)
+    n = ss.sosfilt(ss.butter(2, 1800, "lp", fs=SR, output="sos"), r.standard_normal(len(t))) * np.exp(-t * 5)
+    return sub + 0.35 * n
+
+
+def _save(buf, out_path, peak=0.8):
+    buf = buf / max(1e-6, np.abs(buf).max()) * peak
+    wavfile.write(str(out_path), SR, np.stack([buf, buf], 1).astype(np.float32))
+    return str(out_path)
+
+
+def tension_score(out_path, total: float, picture_at: float, cliff_at: float, title_at: float, seed: int = 11) -> str:
+    """Thriller bed (cold open): a heartbeat that speeds up, a ticking clock and a dissonant drone that keeps
+    climbing; dead silence on the cliffhanger; a deep boom on the title."""
+    r = np.random.default_rng(seed); buf = _bus(total)
+    end = cliff_at if cliff_at > 0 else title_at
+    t = _t(end); drone = sum(np.sin(2 * np.pi * f * t + r.uniform(0, 6)) for f in (55.0, 58.27, 82.41, 87.31)) / 4
+    drone *= np.clip(t / max(end, 1), 0.05, 1) ** 1.5 * (0.6 + 0.4 * np.sin(t * 0.7))
+    _put(buf, ss.sosfilt(ss.butter(2, 900, "lp", fs=SR, output="sos"), drone), 0, 0.5)
+    beat = 1.0; x = 0.3
+    while x < end - 0.2:                                      # lub-dub, getting faster
+        th = _t(0.18); thump = np.sin(2 * np.pi * 48 * th) * np.exp(-th * 22)
+        _put(buf, thump, x, 0.9); _put(buf, thump, x + 0.22, 0.6)
+        x += beat; beat = max(0.45, beat * 0.965)
+    x = picture_at                                            # clock ticks once the picture is in
+    while x < end - 0.1:
+        tk = _t(0.02); _put(buf, ss.sosfilt(ss.butter(2, 4000, "hp", fs=SR, output="sos"), r.standard_normal(len(tk))) * np.exp(-tk * 300), x, 0.25)
+        x += 0.5
+    sw = _t(min(3.0, end)); swell = ss.sosfilt(ss.butter(2, [300, 3000], "bp", fs=SR, output="sos"), r.standard_normal(len(sw))) * (sw / sw[-1]) ** 3
+    _put(buf, swell, end - len(sw) / SR, 0.35)
+    i = int(end * SR); buf[i:int(title_at * SR)] = 0                     # silence on the cliff
+    _put(buf, _reverb(_boom()), title_at, 1.0)
+    return _save(buf, out_path)
+
+
+def upbeat_score(out_path, total: float, title_at: float, bpm: float = 100, seed: int = 12) -> str:
+    """Warm, bright talk-show groove (questions): plucked piano chords I-V-vi-IV, claps on 2 and 4, a soft kick;
+    a bright chime on the title."""
+    buf = _bus(total); beat = 60 / bpm
+    chords = [(261.63, 329.63, 392.0), (196.0, 246.94, 293.66), (220.0, 261.63, 329.63), (174.61, 220.0, 261.63)]
+    r = np.random.default_rng(seed); k = 0; x = 0.0
+    while x < title_at - 0.05:
+        ch = chords[(k // 4) % 4]
+        _put(buf, _pluck(ch[k % 3] * (2 if k % 2 else 1), 0.9), x, 0.35)
+        if k % 2 == 0:
+            _put(buf, _pluck(ch[0] / 2, 1.6, 2), x, 0.4)
+            tk = _t(0.25); _put(buf, np.sin(2 * np.pi * np.cumsum(60 + 60 * np.exp(-tk * 30)) / SR) * np.exp(-tk * 14), x, 0.55)
+        else:
+            tc = _t(0.12); clap = ss.sosfilt(ss.butter(2, [900, 5000], "bp", fs=SR, output="sos"), r.standard_normal(len(tc))) * np.exp(-tc * 30)
+            _put(buf, clap, x, 0.35)
+        k += 1; x = k * beat
+    for i, f in enumerate((523.25, 659.25, 783.99, 1046.5)):
+        _put(buf, _reverb(_pluck(f, 2.5, 1)), title_at + i * 0.07, 0.4)
+    return _save(_reverb(buf, 1.2, 0.18), out_path)
+
+
+def ambient_score(out_path, total: float, acts: list[float], title_at: float, seed: int = 13) -> str:
+    """Documentary bed (three acts): a slow, sparse piano over a soft pad (Am-F-C-G), opening up in the last act
+    and resolving on the title."""
+    buf = _bus(total); r = np.random.default_rng(seed)
+    prog = [(110.0, 220.0, 261.63, 329.63), (87.31, 174.61, 220.0, 261.63), (130.81, 196.0, 261.63, 329.63), (98.0, 196.0, 246.94, 293.66)]
+    dur = 2.4; x = 0.0; k = 0
+    last = acts[-1] if acts else title_at * 0.66
+    while x < title_at:
+        ch = prog[k % 4]; t = _t(dur + 1.0)
+        pad = sum(np.sin(2 * np.pi * f * t) for f in ch[1:]) / 3 * np.minimum(1, t / 0.8) * np.minimum(1, np.maximum(0, (dur + 1.0 - t)) / 0.8)
+        _put(buf, pad, x, 0.18 if x < last else 0.28)
+        notes = ch[1:] if x < last else ch[1:] + (ch[1] * 2,)
+        for j, f in enumerate(r.permutation(notes)[:2 if x < last else 4]):
+            _put(buf, _piano(f * 2), x + j * dur / 4, 0.32)
+        k += 1; x += dur
+    for f in (110.0, 220.0, 261.63, 329.63, 440.0):
+        _put(buf, _piano(f, 5.0), title_at, 0.3)
+    return _save(_reverb(buf, 3.5, 0.45), out_path)
+
+
+def pulse_score(out_path, total: float, hits: list[float], title_at: float, bpm: float = 124, seed: int = 14) -> str:
+    """Driving electronic pulse (countdown): four-on-the-floor kick, off-beat bass, a 16th-note arpeggio; a riser
+    into each number card and a hit when it lands; a final hit on the title."""
+    buf = _bus(total); beat = 60 / bpm; r = np.random.default_rng(seed)
+    arp = [220.0, 261.63, 329.63, 440.0, 329.63, 261.63, 196.0, 246.94]
+    x = 0.0; k = 0
+    while x < title_at - 0.05:
+        tk = _t(0.3); _put(buf, np.sin(2 * np.pi * np.cumsum(50 + 100 * np.exp(-tk * 35)) / SR) * np.exp(-tk * 10), x, 0.8)
+        tb = _t(beat / 2); bass = np.sign(np.sin(2 * np.pi * 55 * tb)) * np.exp(-tb * 6)
+        _put(buf, ss.sosfilt(ss.butter(2, 300, "lp", fs=SR, output="sos"), bass), x + beat / 2, 0.35)
+        for q in range(4):
+            ta = _t(beat / 4); f = arp[(k * 4 + q) % len(arp)] * 2
+            saw = sum(np.sin(2 * np.pi * f * h * ta) / h for h in range(1, 8)) * np.exp(-ta * 18)
+            _put(buf, ss.sosfilt(ss.butter(2, 2500, "lp", fs=SR, output="sos"), saw), x + q * beat / 4, 0.12)
+        k += 1; x = k * beat
+    for h in hits + [title_at]:
+        tr = _t(1.2); rise = ss.sosfilt(ss.butter(2, 2000, "hp", fs=SR, output="sos"), r.standard_normal(len(tr))) * (tr / tr[-1]) ** 2
+        _put(buf, rise, h - 1.2, 0.3); _put(buf, _boom(1.5), h, 0.7)
+    return _save(buf, out_path)

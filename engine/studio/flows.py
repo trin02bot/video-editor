@@ -21,6 +21,15 @@ FLOWS = {
     "three_act": "Three acts",
     "countdown": "Countdown",
 }
+# each format has its own identity: (look, caption style, card design, music)
+IDENTITY = {
+    "classic":   ("cinematic",   "keyword",  "glow",      "epic"),
+    "cold_open": ("thriller",    "spaced",   "glow",      "tension"),
+    "questions": ("bright",      "boxed",    "solid",     "upbeat"),
+    "montage":   ("hype",        "impact",   "glow",      "beat"),
+    "three_act": ("documentary", "subtitle", "glow",      "ambient"),
+    "countdown": ("editorial",   "keyword",  "editorial", "pulse"),
+}
 BPM = 120                                               # montage cuts land on this beat grid
 BEAT_F = int(round(60 / BPM * FPS))
 

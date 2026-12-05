@@ -74,8 +74,15 @@ STYLES = {
                     "grade": "eq=saturation=0.84:contrast=1.05,colorbalance=rs=0.04:gs=0.01:bs=-0.05,"},
     "clean":       {"label": "Clean",       "captions": "minimal",  "leaks": "none",  "push": "in",    "dip": False, "bars": False, "grain": 0,
                     "grade": ""},
+    "thriller":    {"label": "Thriller",    "captions": "spaced",   "leaks": "none",  "push": "slow",  "dip": False, "bars": False, "grain": 5,
+                    "grade": "eq=saturation=0.55:contrast=1.14:brightness=-0.03,colorbalance=rs=-0.06:gs=-0.01:bs=0.08:rm=-0.03:bm=0.05,vignette=PI/4.2,"},
+    "bright":      {"label": "Bright",      "captions": "boxed",    "leaks": "none",  "push": "in",    "dip": False, "bars": False, "grain": 0,
+                    "grade": "eq=brightness=0.03:saturation=1.12:contrast=1.03,colorbalance=rs=0.03:bs=-0.02,"},
+    "editorial":   {"label": "Editorial",   "captions": "keyword",  "leaks": "none",  "push": "in",    "dip": False, "bars": False, "grain": 0,
+                    "grade": "eq=contrast=1.16:saturation=1.05,", "whip": True},
 }
 CAPTIONS = {"keyword": "Keyword (bold + serif + color word)", "impact": "Impact (one big word at a time)",
+            "spaced": "Spaced (thin, wide-set capitals)", "boxed": "Boxed (white on the show color)",
             "subtitle": "Subtitle (full line, elegant)", "minimal": "Minimal (small lower line)"}
 ZOOM_SRC = "3840:2160"                                  # zoom from 4K so push-ins stay sharp (previews may lower it)
 BAR = 138                                                # 2.39:1 letterbox on 1080p
@@ -117,6 +124,23 @@ def _captions(kind: str, b: dict, ws: list, t0: float, t1: float, mode: str, acc
             return []
         return [f"drawtext=fontfile={SANS}:text='{_esc(w)}':fontsize={_fit(w, SANS, 210, 1700)}:fontcolor=white:x=(w-tw)/2:y=(h-th)/2"
                 f":borderw=8:bordercolor=black@0.6:shadowcolor={accent}:shadowx=8:shadowy=8"]
+    if kind == "spaced":                                 # thriller: a few thin, wide-set capitals, low and quiet
+        text = (lead or " ".join(w for _, _, w in ws if not is_filler(w))).strip().upper()
+        if not text:
+            return []
+        if len(text.split()) > 6:
+            text = " ".join(text.split()[:6]) + "…"
+        spaced = "  ".join(" ".join(wd) for wd in text.split())
+        size = _fit(spaced, SEMI, 34, 1600)
+        return [f"drawtext=fontfile={SEMI}:text='{_esc(spaced)}':fontsize={size}:fontcolor=white@0.9:x=(w-tw)/2:y=h-170:alpha='{fade(0.15, 0.5)}':{sh}"]
+    if kind == "boxed":                                  # bright: the whole line, white on the show color, two lines max
+        text = " ".join(w for _, _, w in ws if not is_filler(w)).strip()
+        if not text:
+            return []
+        lines = _wrap2(text, SANS2, 50, 1300); lh = 84
+        y0 = 1080 - 110 - lh * len(lines)
+        return [f"drawtext=fontfile={SANS2}:text='{_esc(ln)}':fontsize=50:fontcolor=white:x=(w-tw)/2:y={y0 + k * lh}:box=1:boxcolor={accent}@0.94"
+                f":boxborderw=16:alpha='{fade(0.05 + 0.06 * k, 0.15)}'" for k, ln in enumerate(lines)]
     if kind == "subtitle":                               # the whole line, elegant serif, like a film subtitle
         text = " ".join(w for _, _, w in ws if not is_filler(w)).strip()
         if not text:
@@ -201,6 +225,8 @@ def _bite(base: Path, out: Path, nfr: int, st: dict, caps: str, b: dict, ws: lis
          "punch": f"if(lt(on\\,8)\\,1.12-0.015*on\\,1+0.025*(on-8)/{nfr})"}[st["push"]]
     f = f"scale={ZOOM_SRC}:flags=lanczos,zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps=30,{st['grade']}"
     dt = _captions(caps, b, ws, t0, t1, mode, accent, alert, st["bars"], when)
+    if st.get("whip"):                                   # editorial: a quick horizontal whip into every shot
+        dt = ["avgblur=sizeX=110:sizeY=1:enable='lt(t\\,0.07)'", "avgblur=sizeX=45:sizeY=1:enable='between(t\\,0.07\\,0.14)'"] + dt
     if st["dip"]:
         dt += ["fade=t=in:st=0:d=0.3", f"fade=t=out:st={max(0, nfr / FPS - 0.35):.2f}:d=0.35"]
     elif first:
@@ -319,9 +345,42 @@ def _card_bg(tmp: Path, accent: str) -> Path:
     return f
 
 
-def _card(el: dict, out: Path, tmp: Path, accent: str) -> Path:
-    """Silent text card with a soft rise-in: question, act, countdown number, topic or closer."""
+def _solid_bg(tmp: Path, color: str) -> Path:
+    f = tmp / f"solid_{color[2:]}.png"
+    if not f.exists():
+        import cv2
+        r, g, b = (int(color[2:][i:i + 2], 16) for i in (0, 2, 4))
+        cv2.imwrite(str(f), np.full((1080, 1920, 3), (b, g, r), np.uint8))
+    return f
+
+
+def _card(el: dict, out: Path, tmp: Path, accent: str, theme: str = "glow") -> Path:
+    """Silent text card: question, act, countdown number, topic or closer, in the format's own design:
+    glow (dark with a soft color glow), solid (the show color, text sliding in), editorial (black, a color bar, hard type)."""
     n, kind, text, sub = el["n"], el["kind"], el["text"], el["sub"]
+    if theme in ("solid", "editorial"):
+        bg = _solid_bg(tmp, accent if theme == "solid" else "0x0A0A0C")
+        slide = lambda x, d=0.0: f"x='{x}-140*(1-min(1\\,max(0\\,t-{d})/0.28))^2'"
+        al = lambda d=0.0: f"alpha='min(1\\,max(0\\,t-{d})/0.18)'"
+        dt = []
+        if theme == "editorial":
+            dt.append(f"drawbox=x=120:y=300:w='min(14\\,t*120)':h=480:color={accent}:t=fill")
+        if kind == "number":
+            dt.append(f"drawtext=fontfile={SANS}:text='{_esc(text)}':fontsize=360:fontcolor={'white' if theme == 'solid' else accent}:{slide(170)}:y=250:{al()}")
+            if sub:
+                s2 = _fit(sub, SANS2, 90, 1100)
+                dt.append(f"drawtext=fontfile={SANS2}:text='{_esc(sub)}':fontsize={s2}:fontcolor=white:{slide(780, 0.12)}:y=430:{al(0.12)}")
+        else:
+            font, size = (SANS, 118) if kind in ("question", "topic") else (SANS2, 84)
+            lines = _wrap2(text, font, size, 1550); lh = int(size * 1.08)
+            size = min(size, min(_fit(ln, font, size, 1550) for ln in lines)); y0 = 540 - lh * len(lines) // 2
+            for k, ln in enumerate(lines):
+                xx = "(w-tw)/2" if theme == "solid" else "190"
+                dt.append(f"drawtext=fontfile={font}:text='{_esc(ln)}':fontsize={size}:fontcolor=white:{slide(xx, 0.07 * k)}:y={y0 + k * lh}:{al(0.07 * k)}")
+        dt.append(f"fade=t=out:st={max(0, n / FPS - 0.12):.2f}:d=0.12")
+        run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", str(bg), "-vf", ",".join(dt + ["format=yuv420p"]),
+             "-frames:v", str(n), "-r", str(FPS)] + render.ENC + [str(out)])
+        return out
     rise = lambda y, d=0.0: f"y='{y}+24*(1-min(1\\,max(0\\,t-{d})/0.35))'"
     al = lambda d=0.0: f"alpha='min(1\\,max(0\\,t-{d})/0.25)'"
     dt = []
@@ -388,7 +447,7 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
     """One trailer per requested look ({"flow", "style", "captions"}); footage renders are shared between looks."""
     from . import flows
     tmp = proj.work_dir / "trailer"; tmp.mkdir(exist_ok=True)
-    looks = [x for x in (looks or proj.outputs.trailer_styles or [{"style": "cinematic"}]) if x.get("style", "cinematic") in STYLES] or [{"style": "cinematic"}]
+    looks = list(looks or proj.outputs.trailer_styles or [{"flow": "classic"}])
     meta = tmp / "bites.json"
     lines = None
     if meta.exists():
@@ -408,8 +467,9 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
     outs = []
     for lk in looks:
         flow = lk.get("flow", "classic") if lk.get("flow", "classic") in flows.FLOWS else "classic"
-        name = lk.get("style", "cinematic"); st = STYLES[name]
-        caps = lk.get("captions") if lk.get("captions") in CAPTIONS else st["captions"]
+        look, cap0, _, _ = flows.IDENTITY[flow]                  # each format has its own look unless one is chosen
+        name = lk.get("style") if lk.get("style") in STYLES else look; st = STYLES[name]
+        caps = lk.get("captions") if lk.get("captions") in CAPTIONS else (cap0 if name == look else st["captions"])
         if flow != "classic" and lines is None:
             lines = llm.transcript_lines(proj, segs, path)
         els = flows.elements(flow, flows.plan(proj, flow, lines or "", segs, removals, bites, tmp), snap)
@@ -444,7 +504,7 @@ def render_flow(ctx: dict, els: list[dict], flow: str, name: str, caps: str, fin
             elif el["t"] == "black":
                 clip = _black(el, o); voice.append((el["k0"], el["k1"], False))
             elif el["t"] == "card":
-                clip = _card(el, o, tmp, accent); voice.append(el["n"])
+                clip = _card(el, o, tmp, accent, flows.IDENTITY[flow][2]); voice.append(el["n"])
             elif el["t"] == "freeze":
                 if not clips:
                     continue
@@ -477,17 +537,23 @@ def render_flow(ctx: dict, els: list[dict], flow: str, name: str, caps: str, fin
          "-map", "[aout]", "-ar", str(SR), "-c:a", "pcm_s16le", str(vw)])
     mix = tmp / f"mix_{tag}.wav"
     music = None
-    if proj.outputs.trailer_music:
-        if flow == "montage":
-            hero = next((starts[i] for i, el in enumerate(els[:len(starts)]) if el.get("hero")), title_at)
-            music = Path(score.beat_score(tmp / f"music_{tag}.wav", total, flows.BPM, hero, title_at))
+    if proj.outputs.trailer_music:                       # every format has its own original music
+        kind = flows.IDENTITY[flow][3]; mf = tmp / f"music_{tag}.wav"
+        el_at = lambda pred: [starts[i] for i, el in enumerate(els[:len(starts)]) if pred(el)]
+        if kind == "beat":
+            music = Path(score.beat_score(mf, total, flows.BPM, (el_at(lambda e: e.get("hero")) or [title_at])[0], title_at))
+        elif kind == "tension":
+            pic = (el_at(lambda e: e["t"] != "black") or [0.0])[0]
+            cliff = (el_at(lambda e: e["t"] == "freeze") or [title_at])[0]
+            music = Path(score.tension_score(mf, total, pic, cliff, title_at))
+        elif kind == "upbeat":
+            music = Path(score.upbeat_score(mf, total, title_at))
+        elif kind == "ambient":
+            music = Path(score.ambient_score(mf, total, el_at(lambda e: e["t"] == "card"), title_at))
+        elif kind == "pulse":
+            music = Path(score.pulse_score(mf, total, el_at(lambda e: e["t"] == "card" and e.get("kind") == "number"), title_at))
         else:
-            off = starts[1] if flow == "cold_open" and len(starts) > 1 else 0.0       # cold open: silence until the picture slams in
-            m = Path(score.trailer_score([s - off for s in starts if s >= off] + [title_at - off], tmp / f"music_{tag}.wav", title_seconds=3.0))
-            if off:
-                d = tmp / f"music_{tag}_d.wav"
-                run(["ffmpeg", "-v", "error", "-y", "-i", str(m), "-af", f"adelay={int(off * 1000)}:all=1", str(d)]); m = d
-            music = m
+            music = Path(score.trailer_score(starts + [title_at], mf, title_seconds=3.0))
     if music:
         lift = starts[min(len(starts) - 1, max(1, round(len(starts) * 0.78)))]
         run(["ffmpeg", "-v", "error", "-y", "-i", str(vw), "-i", str(music), "-filter_complex",
@@ -528,7 +594,9 @@ def title_card(proj: Project, fc, sync, tmp: Path, style: str = "cinematic") -> 
     bg = media.frame_grab(fa[0], fa[1], tmp / "card_bg.png", 1920)
     main = b.show_name.upper()
     sub = b.show_subtitle.upper()
-    mf = SERIF if style == "documentary" else SANS
+    mf = SERIF if style == "documentary" else SEMI if style == "thriller" else SANS
+    if style == "thriller":
+        main = "  ".join(" ".join(wd) for wd in main.split())
     lines = [f"drawtext=fontfile={mf}:text='{_esc(main if style != 'documentary' else b.show_name)}':fontsize={_fit(main, mf, 128, 1700)}:fontcolor=white:x=(w-tw)/2:y=330"]
     if sub:
         spaced = "   ".join(" ".join(word) for word in sub.split())      # "O F   P R O   A T H L E T E S"
@@ -543,7 +611,9 @@ def title_card(proj: Project, fc, sync, tmp: Path, style: str = "cinematic") -> 
     out = tmp / f"card_{style}.mp4"
     fin = "fade=t=in:st=0:d=0.12" if style == "hype" else "fade=t=in:st=0:d=0.6" if style == "documentary" else "fade=t=in:st=0:d=0.35"
     run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", str(bg), "-filter_complex",
-         "[0:v]scale=1920:1080,gblur=sigma=28,eq=brightness=-0.22:saturation=0.75,drawbox=x=0:y=0:w=iw:h=ih:color=black@0.35:t=fill,"
+         "[0:v]scale=1920:1080,gblur=sigma=28,eq=brightness=-0.22:saturation=0.75,"
+         + {"bright": f"drawbox=x=0:y=0:w=iw:h=ih:color={acc}@0.88:t=fill,", "editorial": f"drawbox=x=0:y=0:w=iw:h=ih:color=0x0A0A0C@0.9:t=fill,drawbox=x=56:y=300:w=14:h=480:color={acc}:t=fill,",
+            "thriller": "drawbox=x=0:y=0:w=iw:h=ih:color=black@0.8:t=fill,"}.get(style, "drawbox=x=0:y=0:w=iw:h=ih:color=black@0.35:t=fill,")
          + ",".join(lines) + f",{fin},fade=t=out:st=2.4:d=0.6,format=yuv420p[v]",
          "-map", "[v]", "-frames:v", "90", "-r", str(FPS)] + render.ENC + [str(out)])
     return out

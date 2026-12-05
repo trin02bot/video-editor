@@ -238,3 +238,5 @@ details.dl-menu > summary { list-style: none; } details.dl-menu > summary::-webk
 .cap-tagpos{z-index:2;border-radius:4px;outline:1px dashed rgba(255,255,255,0);outline-offset:3px;transition:outline-color .15s}
 .cap-preview:hover .cap-tagpos{outline-color:rgba(255,209,102,.7)}
 .cap-tagpos.on{outline:2px dashed #FFD166}
+.cap-tagband{position:absolute;left:0;right:0;top:74%;height:20%;z-index:2;border-top:1px dashed transparent;border-bottom:1px dashed transparent}
+.cap-preview:hover .cap-tagband{border-color:rgba(255,209,102,.5);background:rgba(255,209,102,.05)}

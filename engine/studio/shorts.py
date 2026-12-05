@@ -112,35 +112,63 @@ def _merge(ws):
     return out
 
 
-def caption_ass(words, out: Path, accent=(47, 139, 255)) -> Path:
-    """Talk-show captions: 1-3 word bursts, white with a heavy outline, the word being said lit in the
-    show's accent color and popped slightly larger."""
+CAPTION_STYLES = {   # name: (font, size, max words, max chars, uppercase, border style, outline, shadow, margin from bottom)
+    "pop": ("Inter Black", 88, 3, 14, False, 1, 6, 2, 610),       # talk-show: the spoken word lit and popped
+    "karaoke": ("Inter ExtraBold", 76, 6, 30, False, 1, 5, 2, 600),  # whole line, filling in as it's said
+    "bold": ("Inter Black", 96, 2, 12, True, 3, 14, 0, 640),       # all caps on a brand-color block
+    "boxed": ("Inter Bold", 70, 5, 24, False, 3, 12, 0, 600),      # clean white on a dark box, spoken word in color
+    "minimal": ("Inter SemiBold", 60, 7, 34, False, 1, 2, 3, 420), # small and quiet, no highlight
+    "word": ("Inter Black", 124, 1, 99, True, 1, 8, 3, 680),       # one big word at a time
+}
+
+
+def caption_ass(words, out: Path, accent=(47, 139, 255), style: str = "pop") -> Path:
+    """Animated captions in one of CAPTION_STYLES, using the show's accent color."""
+    font, size, maxw, maxc, upper, bs, ol, sh, mv = CAPTION_STYLES.get(style, CAPTION_STYLES["pop"])
     G, g = [], []
     for a, b, w in words:
         g.append([a, b, w]); L = len(" ".join(x[2] for x in g))
-        if re.search(r"[.?!]$", w) or (w.endswith(",") and len(g) >= 2) or len(g) >= 3 or L >= 14:
+        if re.search(r"[.?!]$", w) or (w.endswith(",") and len(g) >= 2) or len(g) >= maxw or L >= maxc:
             G.append(g); g = []
     if g:
         G.append(g)
     ts = lambda t: "%d:%02d:%05.2f" % (t // 3600, (t % 3600) // 60, max(0, t) % 60)
-    acc = "&H00%02X%02X%02X&" % (accent[2], accent[1], accent[0])
-    clean = lambda w: re.sub(r"[.,]+$", "", w).replace("{", "(").replace("}", ")")
+    col = lambda c, a=0: "&H%02X%02X%02X%02X&" % (a, c[2], c[1], c[0])
+    acc = col(accent)
+    clean = lambda w: (lambda t: t.upper() if upper else t)(re.sub(r"[.,]+$", "", w).replace("{", "(").replace("}", ")"))
     ev, prev = [], 0.0
     for gi, x in enumerate(G):
         nxt = G[gi + 1][0][0] - 0.05 if gi + 1 < len(G) else None
         g_end = x[-1][1] + 0.3 if nxt is None or nxt - x[-1][1] >= 0.7 else nxt
         if nxt is not None:
             g_end = min(g_end, nxt)
+        if style == "karaoke":                       # one event per line; \kf fills each word as it's spoken
+            s0 = max(prev, x[0][0] - 0.05); prev = g_end
+            ks = "".join(r"{\kf%d}%s " % (max(1, round(((x[k + 1][0] if k + 1 < len(x) else b) - (a if k else s0)) * 100)), clean(w))
+                         for k, (a, b, w) in enumerate(x))
+            ev.append(f"Dialogue: 0,{ts(s0)},{ts(max(g_end, s0 + 0.1))},Cap,,0,0,0,,{{\\fad(60,60)}}{ks.strip()}")
+            continue
         for wi, (a, b, w) in enumerate(x):
             s = max(prev, a - 0.05) if wi == 0 else max(prev, a)
             e = x[wi + 1][0] if wi + 1 < len(x) else g_end
             e = max(e, s + 0.05); prev = e
-            pop = r"{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}" if wi == 0 else ""
-            txt = " ".join((r"{\c%s\fscx108\fscy108}%s{\r}" % (acc, clean(t)) if j == wi else clean(t)) for j, (_, _, t) in enumerate(x))
+            if style == "minimal":
+                if wi == 0:
+                    ev.append(f"Dialogue: 0,{ts(s)},{ts(max(g_end, s + 0.1))},Cap,,0,0,0,,{{\\fad(80,80)}}{' '.join(clean(t) for _, _, t in x)}")
+                continue
+            if style == "word":
+                ev.append(f"Dialogue: 0,{ts(s)},{ts(e)},Cap,,0,0,0,,{{\\fscx70\\fscy70\\t(0,110,\\fscx106\\fscy106)\\t(110,180,\\fscx100\\fscy100)}}"
+                          + (r"{\c%s}" % acc if wi % 2 == 0 and gi % 2 == 0 else "") + clean(w))
+                continue
+            pop = r"{\fscx88\fscy88\t(0,90,\fscx100\fscy100)}" if wi == 0 and style in ("pop", "bold") else ""
+            lit = r"{\c&H0000E5FF&}" if style == "bold" else r"{\c%s\fscx108\fscy108}" % acc if style == "pop" else r"{\c%s}" % acc
+            txt = " ".join((lit + clean(t) + r"{\r}" if j == wi else clean(t)) for j, (_, _, t) in enumerate(x))
             ev.append(f"Dialogue: 0,{ts(s)},{ts(e)},Cap,,0,0,0,,{pop}{txt}")
-    hdr = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\n[V4+ Styles]\n"
+    primary, secondary = ("&H00FFFFFF&", "&H00FFFFFF&") if style != "karaoke" else (acc, "&H00FFFFFF&")
+    outline = col(accent) if style == "bold" else "&H38000000&" if style == "boxed" else "&H00000000&"
+    hdr = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\n[V4+ Styles]\n"
            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-           "Style: Cap,Inter Black,88,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,6,2,2,70,70,610,1\n"
+           f"Style: Cap,{font},{size},{primary},{secondary},{outline},&H96000000,0,0,0,0,100,100,0,0,{bs},{ol},{sh},2,80,80,{mv},1\n"
            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
     out.write_text(hdr + "\n".join(ev) + "\n")
     return out
@@ -230,7 +258,7 @@ def _one_short(proj, sync, fc, path, gains, final_audio, words, out_dir, P, n, c
              "-ac", "2", "-c:a", "pcm_s16le", str(aw)])
         cw = _merge([[x - edl[0]["k0"] / FPS, y - edl[0]["k0"] / FPS, w] for x, y, w in words if a <= (x + y) / 2 < b])
         acc = _hex(proj.brand.accent); dur = nf / FPS
-        caption_ass(cw, tmp / "caps.ass", acc); headline_png(c["headline"], tmp / "head.png", acc)
+        caption_ass(cw, tmp / "caps.ass", acc, proj.outputs.caption_style); headline_png(c["headline"], tmp / "head.png", acc)
         from . import titles
         who = edl[0]["who"]; lt = titles.style(proj)
         nametag_png(proj.people[who].name, titles.subtitle(proj, who), tmp / "tag.png", lt)

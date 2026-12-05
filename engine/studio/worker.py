@@ -161,7 +161,7 @@ def project_yaml(job, pdir: Path, quick: bool = False) -> Path:
                   "accent": bk.get("accent", "#6EC1FF"), "alert": bk.get("alert", "#FF4D4D"),
                   "episode_label": p.get("episode_label", ""), "guest_line": p.get("guest_line", ""),
                   "guest_subline": p.get("guest_subline", "")},
-        "edit": {"angles": p.get("angles") or [], "removals": p.get("removals") or []},
+        "edit": {"angles": p.get("angles") or [], "removals": p.get("removals") or [], "cameras": out.get("camera_overrides") or []},
         "audio": {"mix": out.get("audio_mix", "auto"), "main": out.get("audio_main", "") or ""},
         "outputs": {**{k: v for k, v in out.items() if k in config.Outputs.__dataclass_fields__},
                     # the show's default name-tag style, with this episode's own choices on top

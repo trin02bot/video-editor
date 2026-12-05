@@ -9,6 +9,7 @@ import Icon from "@/components/Icon";
 import LazyVideo from "@/components/LazyVideo";
 import DownloadAll from "@/components/DownloadAll";
 import Processing from "@/components/Processing";
+import CaptionStyles from "@/components/CaptionStyles";
 import { projectStatus, episodeStatus, clock } from "@/lib/status";
 import { errorFix, friendlyError, lastEditSnapshot, settingsSnapshot } from "@/lib/guide";
 import { loadAccount, type Account } from "@/lib/account";
@@ -510,6 +511,12 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
           </div>
         </div>
         <div style={{ padding: "16px 0", borderTop: "1px solid var(--line)" }}>
+          <strong style={{ display: "block", marginBottom: 4 }}>Clip captions</strong>
+          <p className="dim" style={{ margin: "0 0 10px", fontSize: 13 }}>How the words look on your clips and viral clips. Uses your show color.</p>
+          <CaptionStyles value={p.outputs?.caption_style as string | undefined} accent={kitAccent}
+            onChange={(v) => saveProject({ outputs: { ...p.outputs, caption_style: v } })} />
+        </div>
+        <div style={{ padding: "16px 0", borderTop: "1px solid var(--line)" }}>
           <strong style={{ display: "block", marginBottom: 10 }}>Name lower thirds</strong>
           <LowerThirds style={{ ...(kit?.lower_thirds ?? {}), ...((p.outputs?.lower_thirds as LTStyle) ?? {}) }} brandAccent={kitAccent} people={people}
             showName={kitShow} guestSub={p.guest_subline}
@@ -853,6 +860,12 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
               <option value="master">{audioTracks.length ? "Audio recordings, else main camera" : "Main-sound camera only"}</option>
             </select>
           </div>
+        </div>
+        <div style={{ padding: "16px 0", borderTop: "1px solid var(--line)" }}>
+          <strong style={{ display: "block", marginBottom: 4 }}>Clip captions</strong>
+          <p className="dim" style={{ margin: "0 0 10px", fontSize: 13 }}>How the words look on your clips and viral clips. Uses your show color.</p>
+          <CaptionStyles value={p.outputs?.caption_style as string | undefined} accent={kitAccent}
+            onChange={(v) => saveProject({ outputs: { ...p.outputs, caption_style: v } })} />
         </div>
         <div style={{ padding: "16px 0", borderTop: "1px solid var(--line)" }}>
           <strong style={{ display: "block", marginBottom: 10 }}>Name lower thirds</strong>

@@ -136,6 +136,7 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     for a, b in removals:
         S.log(f"edit: removing {a:.2f}-{b:.2f}s ({b-a:.1f}s)")
     edl = multicam.build(proj, fc, path, segs, sy, S.log)
+    edl = multicam.override(proj, fc, edl, proj.edit.cameras, sy, S.log)
     edl_tl, keep = multicam.apply_removals(proj, fc, edl, removals, sy)
     (proj.work_dir / "edl_timeline.json").write_text(json.dumps({"edl": edl_tl, "keep": keep}))
     tw = deliver.timeline_words(segs, keep, path, len(proj.people))

@@ -69,6 +69,7 @@ class EditRules:
     min_shot: float = 2.2
     max_shot: float = 12.0
     removals: list[Removal] = field(default_factory=list)
+    cameras: list[dict] = field(default_factory=list)   # [{start, end (master s), cam}]: the user picked which camera to show
 
 
 @dataclass
@@ -95,6 +96,7 @@ class Outputs:
     srt: bool = True
     post_captions: bool = True
     youtube: bool = True
+    caption_style: str = "pop"             # clip captions: pop | karaoke | bold | boxed | minimal | word
     viral: int = 5                         # extra clips built around proven viral hook formats (0 = none)                   # YouTube title + description with chapters
     lower_thirds: dict = field(default_factory=dict)   # {on, name_color, accent, sub_color, box, box_opacity, position}
 

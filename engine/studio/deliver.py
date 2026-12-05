@@ -23,6 +23,7 @@ def map_time(t: float, keep: list[tuple[int, int]]) -> float | None:
 def timeline_words(segs, keep, path, P, rate=10) -> list[tuple[float, float, str, int]]:
     """Words on the final timeline, labeled with smoothed speaker turns (no word-by-word flicker)."""
     from . import speakers
+    from .transcribe import is_filler
     if not segs:
         return []
     turns = speakers.turns(path, P, segs[0]["start"], segs[-1]["end"] + 1, min_len=2.0)
@@ -34,6 +35,8 @@ def timeline_words(segs, keep, path, P, rate=10) -> list[tuple[float, float, str
     out = []
     for s in segs:
         for a, b, w in s["words"]:
+            if is_filler(w):                          # "um"/"uh" stay out of captions and transcripts
+                continue
             m = map_time((a + b) / 2, keep)
             if m is None:
                 continue

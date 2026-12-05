@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import os
 from pathlib import Path
 
@@ -25,10 +26,19 @@ def _model(name: str):
     return WhisperModel(str(local), device=device, compute_type="float16" if device == "cuda" else "int8", cpu_threads=threads)
 
 
+FILLERS = {"um", "uh", "umm", "uhh", "uhm", "erm", "er", "hmm", "hm", "mm", "mhm", "ah"}
+
+
+def is_filler(w: str) -> bool:
+    return re.sub(r"[^a-z]", "", w.lower()) in FILLERS
+
+
 def prompt_for(proj: Project) -> str:
     names = ", ".join(p.name for p in proj.people)
     b = proj.brand
-    return f"Podcast: {b.show_name}. {b.guest_subline}. Speakers: {names}. Conversational English, y'all."
+    # the "Um, uh" keeps fillers in the word list (Whisper drops them otherwise) so the app can remove them in one click;
+    # captions, transcripts and phrase matching skip them
+    return f"Um, uh, so, hmm. Podcast: {b.show_name}. {b.guest_subline}. Speakers: {names}. Conversational English, y'all."
 
 
 def transcribe_array(x: np.ndarray, model, prompt: str, offset: float = 0.0) -> list[dict]:
@@ -36,7 +46,8 @@ def transcribe_array(x: np.ndarray, model, prompt: str, offset: float = 0.0) -> 
                                initial_prompt=prompt, condition_on_previous_text=False)
     out = []
     for s in segs:
-        out.append({"start": s.start + offset, "end": s.end + offset, "text": s.text.strip(),
+        text = " ".join(w.word.strip() for w in s.words if not is_filler(w.word)) or s.text.strip()
+        out.append({"start": s.start + offset, "end": s.end + offset, "text": re.sub(r"\s+([,.?!])", r"\1", text),
                     "words": [[w.start + offset, w.end + offset, w.word.strip()] for w in s.words]})
     return out
 

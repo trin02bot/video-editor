@@ -7,7 +7,8 @@ import type { Camera, Deliverable, Job, Person, Project } from "@/lib/types";
 import Icon from "@/components/Icon";
 import Processing from "@/components/Processing";
 import TranscriptEditor, { type Word } from "@/components/TranscriptEditor";
-import VideoEditor, { type Tag } from "@/components/VideoEditor";
+import { type Tag } from "@/components/VideoEditor";
+import CapEditor from "@/components/CapEditor";
 import LowerThirds, { type LTStyle } from "@/components/LowerThirds";
 import { settingsSnapshot } from "@/lib/guide";
 
@@ -21,7 +22,7 @@ export default function EditPage({ params }: { params: { id: string } }) {
   const [episode, setEpisode] = useState<Deliverable | null>(null);
   const [src, setSrc] = useState("");
   const [words, setWords] = useState<Word[] | null>(null);
-  const [tl, setTl] = useState<{ keep: [number, number][]; fps: number; job: string; tags: Tag[] } | null>(null);
+  const [tl, setTl] = useState<{ keep: [number, number][]; fps: number; job: string; tags: Tag[]; shots: [string, number][] } | null>(null);
   const [kit, setKit] = useState<{ accent: string; show_name: string; lower_thirds?: LTStyle | null } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState("");
@@ -36,7 +37,7 @@ export default function EditPage({ params }: { params: { id: string } }) {
       supabase.from("cameras").select("*").eq("project_id", params.id),
       supabase.from("jobs").select("*").eq("project_id", params.id).order("created_at", { ascending: false }).limit(5),
       supabase.from("deliverables").select("*").eq("project_id", params.id).eq("kind", "episode").order("created_at", { ascending: false }).limit(1),
-      supabase.from("transcripts").select("words, keep, keep_fps, keep_job, tags").eq("project_id", params.id).maybeSingle(),
+      supabase.from("transcripts").select("words, keep, keep_fps, keep_job, tags, shots").eq("project_id", params.id).maybeSingle(),
     ]);
     setP(a.data); setPeople(b.data ?? []); setCams(c.data ?? []); setJobs(d.data ?? []);
     const ep = (e.data ?? [])[0] ?? null; setEpisode(ep);
@@ -53,7 +54,7 @@ export default function EditPage({ params }: { params: { id: string } }) {
       setParts(exs.map((d, i) => ({ ...d, url: sg.data?.[i]?.signedUrl ?? undefined })));
     } else setParts([]);
     setWords((t.data?.words as Word[] | undefined) ?? null);
-    setTl(t.data?.keep ? { keep: t.data.keep as [number, number][], fps: t.data.keep_fps ?? 30, job: t.data.keep_job, tags: (t.data.tags as Tag[] | null) ?? [] } : null);
+    setTl(t.data?.keep ? { keep: t.data.keep as [number, number][], fps: t.data.keep_fps ?? 30, job: t.data.keep_job, tags: (t.data.tags as Tag[] | null) ?? [], shots: (t.data.shots as [string, number][] | null) ?? [] } : null);
     if (a.data?.brand_kit_id && !kit) {
       const k = await supabase.from("brand_kits").select("accent, show_name, lower_thirds").eq("id", a.data.brand_kit_id).maybeSingle(); setKit(k.data);
     }
@@ -98,62 +99,58 @@ export default function EditPage({ params }: { params: { id: string } }) {
     if (working) return;
     setDirty(false);
     const { error } = await supabase.from("jobs").insert({ project_id: p!.id, kind: "full", params: { reason: "manual edit", settings: settingsSnapshot(p!, cams, people) } });
-    if (error) setSaved("That didn't start. Please try again.");
+    setSaved(error ? "That didn't start. Please try again." : "Rendering your changes. Export will download the new version when it's done.");
     load();
   }
 
-  const applyBar = (
-    <div className="row" style={{ justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-      <span className="dim" style={{ fontSize: 13 }}>
-        {gone ? "The raw footage was deleted, so this episode can't be re-rendered." : working
-          ? "An edit is running. Keep marking changes; Apply when it finishes."
-          : dirty ? "You have changes that aren't in the video yet." : "Changes are saved as you go. Apply renders them (only what changed)."}
-        {saved && <span style={{ marginLeft: 8, color: "var(--good, #3ecf8e)" }}>{saved}</span>}
-      </span>
-      <span className="row" style={{ gap: 10 }}>
-        {exportUrl && <a className="btn ghost" href={exportUrl} title={dirty ? "Exports the current version; apply your changes first to include them" : undefined}><Icon name="download" size={16} />Export episode</a>}
-        <button disabled={!mapped || gone || working || !dirty} onClick={apply}><Icon name="scissors" size={16} />Apply changes</button>
-      </span>
-    </div>
-  );
+  // changes not in the rendered video yet: deleted parts still visible in it, or edited name tags
+  const pendingCuts = tl ? p.removals.filter((r) => r.start != null && r.end != null && tl.keep.some(([a, b]) => r.end! > a / tl.fps + 0.05 && r.start! < b / tl.fps - 0.05)).length : 0;
+  const changes = pendingCuts + (dirty && !pendingCuts ? 1 : 0);
+  const canRender = mapped && !gone && !working;
 
   return (
     <>
-      <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
+      <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 12 }}>
         <div style={{ minWidth: 0 }}>
-          <Link href={`/projects/${p.id}`} className="muted" style={{ fontSize: 14 }}>← Back to {p.name}</Link>
-          <h1 style={{ marginTop: 6 }}>Edit <em>video.</em></h1>
+          <Link href={`/projects/${p.id}`} className="muted" style={{ fontSize: 14 }}>← {p.name}</Link>
+          <h1 style={{ margin: "4px 0 0", fontSize: 30 }}>Edit video</h1>
+        </div>
+        <div className="row" style={{ gap: 10 }}>
+          {saved && <span className="muted" style={{ fontSize: 13 }}>{saved}</span>}
+          {changes > 0 ? (<>
+            {exportUrl && <a className="btn ghost" href={exportUrl} title="Downloads the version without your new changes">Download current</a>}
+            <button disabled={!canRender} onClick={apply} title={!canRender ? (working ? "Wait for the current edit to finish" : gone ? "The raw footage was deleted" : "") : undefined}>
+              <Icon name="spark" size={18} />Export · render {changes} change{changes === 1 ? "" : "s"}
+            </button>
+          </>) : exportUrl ? <a className="btn" href={exportUrl}><Icon name="download" size={18} />Export</a> : null}
         </div>
       </div>
+      {changes > 0 && !working && <p className="dim" style={{ fontSize: 13, margin: "8px 0 0", textAlign: "right" }}>Rendering only redoes what changed. The new version replaces the old one when it’s done.</p>}
 
-      {job && <Processing job={job} />}
+      {job && <div style={{ marginTop: 14 }}><Processing job={job} /></div>}
 
-      <div className="card" style={{ position: "sticky", top: 8, zIndex: 5 }}>{applyBar}</div>
-
-      <div className="card">
+      <div style={{ marginTop: 18 }}>
         {ready ? (
-          <VideoEditor src={src} keep={tl!.keep} fps={tl!.fps} removals={p.removals} disabled={gone}
-            onChange={(r) => saveProject({ removals: r })}
-            note="Cuts are made on the original recordings, so the sound and picture stay in sync."
-            onExportPart={exportPart}
+          <CapEditor src={src} keep={tl!.keep} fps={tl!.fps} shots={tl!.shots} storageKey={`${p.id}:${episode!.job_id}`}
+            removals={p.removals} onRemovals={(r) => saveProject({ removals: r })} disabled={gone}
+            onExportPart={exportPart} people={people}
             tagStyle={{ accent: kit?.accent, ...(kit?.lower_thirds ?? {}), ...(lt as LTStyle) }}
-            people={people} manual={!!lt.manual} tags={lt.manual ? (lt.tags ?? []) : tl!.tags}
-            onTags={(tags) => saveProject({ outputs: { ...p.outputs, lower_thirds: { ...lt, manual: true, tags } } })}
-            onResetTags={() => { const { manual: _m, tags: _t, ...rest } = lt; saveProject({ outputs: { ...p.outputs, lower_thirds: rest } }); }} />
+            tags={lt.manual ? (lt.tags ?? []) : tl!.tags}
+            onTags={(tags) => saveProject({ outputs: { ...p.outputs, lower_thirds: { ...lt, manual: true, tags } } })} />
         ) : (
-          <p className="muted" style={{ margin: 0 }}>
-            {!episode ? "The video editor opens after the first full edit is delivered."
-              : working ? "Getting the latest version ready… this opens as soon as the current edit delivers its episode."
-                : "This episode was made before video editing existed. Tap “Update edit” on the episode’s Settings tab once, and the editor opens here when it’s done."}
-          </p>
+          <div className="card"><p className="muted" style={{ margin: 0 }}>
+            {!episode ? "The editor opens after the first edit is delivered."
+              : working ? "Getting the latest version ready. The editor opens as soon as it's delivered."
+                : "This episode was made before the editor existed. Tap “Update edit” on the episode’s Settings tab once, and the editor opens here when it’s done."}
+          </p></div>
         )}
       </div>
 
-      {(parts.length > 0 || jobs.some((j) => j.kind === "excerpt" && (j.status === "queued" || j.status === "running"))) && (<>
-        <h2>Exported <em>parts.</em></h2>
-        <div className="card">
+      {(parts.length > 0 || jobs.some((j) => j.kind === "excerpt" && (j.status === "queued" || j.status === "running"))) && (
+        <div className="card" style={{ marginTop: 18 }}>
+          <strong>Downloaded parts</strong>
           {jobs.filter((j) => j.kind === "excerpt" && (j.status === "queued" || j.status === "running")).map((j) => (
-            <div key={j.id} className="row" style={{ justifyContent: "space-between", padding: "8px 0" }}><span className="muted">{String((j.params as Record<string, unknown>)?.title ?? "Part")}</span><span className="pill-status editing">Exporting</span></div>
+            <div key={j.id} className="row" style={{ justifyContent: "space-between", padding: "8px 0" }}><span className="muted">{String((j.params as Record<string, unknown>)?.title ?? "Part")}</span><span className="pill-status editing">Preparing</span></div>
           ))}
           {jobs.filter((j) => j.kind === "excerpt" && j.status === "failed").slice(0, 1).map((j) => <p key={j.id} className="bad" style={{ margin: "6px 0" }}>{j.error}</p>)}
           {parts.map((d) => (
@@ -163,27 +160,29 @@ export default function EditPage({ params }: { params: { id: string } }) {
             </div>
           ))}
         </div>
-      </>)}
+      )}
 
-      <h2>Name tag <em>style.</em></h2>
-      <div className="card">
-        <LowerThirds style={(lt as LTStyle) ?? {}} brandAccent={kit?.accent ?? "#2F8BFF"} people={people}
-          showName={kit?.show_name ?? ""} guestSub={p.guest_subline}
-          onStyle={(s) => saveProject({ outputs: { ...p.outputs, lower_thirds: { ...lt, ...s } } })}
-          onTitle={async (person, title) => {
-            setPeople(people.map((x) => (x.id === person.id ? { ...x, title } : x)));
-            await supabase.from("people").update({ title }).eq("id", person.id); setDirty(true);
-          }} />
-      </div>
+      <details className="card" style={{ marginTop: 18 }}>
+        <summary style={{ cursor: "pointer", fontWeight: 600 }}>Find a moment by what was said</summary>
+        <div style={{ marginTop: 14 }}>
+          {words && words.length
+            ? <TranscriptEditor words={words} people={people} removals={p.removals} disabled={gone} onChange={(r) => saveProject({ removals: r })} />
+            : <p className="muted" style={{ margin: 0 }}>The transcript appears here after the first edit.</p>}
+        </div>
+      </details>
 
-      <h2>Cut by <em>transcript.</em></h2>
-      <div className="card">
-        {words && words.length
-          ? <TranscriptEditor words={words} people={people} removals={p.removals} disabled={gone} onChange={(r) => saveProject({ removals: r })} />
-          : <p className="muted" style={{ margin: 0 }}>The transcript appears here after the first full edit.</p>}
-      </div>
-
-      <div className="card">{applyBar}</div>
+      <details className="card">
+        <summary style={{ cursor: "pointer", fontWeight: 600 }}>Name tag look (colors, placement, titles)</summary>
+        <div style={{ marginTop: 14 }}>
+          <LowerThirds style={{ ...(kit?.lower_thirds ?? {}), ...((lt as LTStyle) ?? {}) }} brandAccent={kit?.accent ?? "#2F8BFF"} people={people}
+            showName={kit?.show_name ?? ""} guestSub={p.guest_subline}
+            onStyle={(st) => saveProject({ outputs: { ...p.outputs, lower_thirds: { ...lt, ...st } } })}
+            onTitle={async (person, title) => {
+              setPeople(people.map((x) => (x.id === person.id ? { ...x, title } : x)));
+              await supabase.from("people").update({ title }).eq("id", person.id); setDirty(true);
+            }} />
+        </div>
+      </details>
     </>
   );
 }

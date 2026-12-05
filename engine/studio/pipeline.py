@@ -141,7 +141,7 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     tw = deliver.timeline_words(segs, keep, path, len(proj.people))
     total = sum(s["k1"] - s["k0"] for s in edl_tl) / FPS
     tags = titles.plan(proj, tw, keep, total)
-    if proj.limit is None:                            # final->master map + name tags, for editing the finished video in the app
+    if proj.limit is None and want("episode"):       # final->master map + name tags, only when this run makes the episode it describes
         tf = proj.work_dir / "timeline.json"
         shots = []                                    # camera per shot on the final timeline, for the app's switch strip
         for s in edl_tl:

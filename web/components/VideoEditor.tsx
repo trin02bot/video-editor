@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Icon from "@/components/Icon";
 import type { Person, Removal } from "@/lib/types";
 
-export type Tag = { start: number; dur: number; who: string; name: string; title: string; x?: number; y?: number };
+export type Tag = { start: number; dur: number; who: string; name: string; title: string; x?: number; y?: number; px?: number; py?: number };
 import TagMock from "@/components/TagMock";
 
 type Keep = [number, number][];

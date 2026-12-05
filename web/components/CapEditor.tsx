@@ -49,7 +49,11 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
   const [tagPos, setTagPos] = useState<{ i: number; x: number; y: number } | null>(null);      // tag being dragged on the video
   const dragTagPos = useRef<{ dx: number; dy: number; moved: boolean } | null>(null);
   const [tagDrag, setTagDrag] = useState<{ i: number; mode: "move" | "dur"; x0: number; f0: number; d0: number; f: number; d: number } | null>(null);
-  const [bDrag, setBDrag] = useState<{ orig: number; cur: number; lo: number; hi: number; x0: number } | null>(null);
+  const [tool, setTool] = useState<"select" | "blade">("select");        // CapCut-style: Select (drag/trim) or Cut (blade)
+  const [bladeAt, setBladeAt] = useState<number | null>(null);
+  const [trim, setTrim] = useState<{ side: "L" | "R"; orig: number; cur: number; lo: number; hi: number; x0: number } | null>(null);
+  const pan = useRef<{ x0: number; s0: number; moved: boolean } | null>(null);
+  const justPanned = useRef(false);
   const userScroll = useRef(false);
   const [touched, setTouched] = useState<Set<number>>(new Set());     // tags changed here: drawn on the preview until the next render
 
@@ -66,11 +70,7 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
   const removed0 = useMemo(() => removals.map((r, i) => ({ i, a: r.start != null ? toFinal(r.start, keep, fps) : null, b: r.end != null ? toFinal(r.end, keep, fps) : null }))
     .filter((x) => x.a != null && x.b != null && x.b! > x.a!) as { i: number; a: number; b: number }[], [removals, keep, fps]);
   const near = (x: number, y: number) => Math.abs(x - y) < 0.02;
-  const eff = (x: number) => (bDrag && near(x, bDrag.orig) ? bDrag.cur : x);
-  const removed = useMemo(() => removed0.map((r) => ({ ...r, a: eff(r.a), b: eff(r.b) })).filter((r) => r.b > r.a), // eslint-disable-next-line react-hooks/exhaustive-deps
-    [removed0, bDrag]);
-  const splitsEff = useMemo(() => splits.map(eff), // eslint-disable-next-line react-hooks/exhaustive-deps
-    [splits, bDrag]);
+  const removed = removed0, splitsEff = splits;
   const tagRows = useMemo(() => tags.map((g, i) => ({ g, i, f: toFinal(g.start, keep, fps) })).filter((x) => x.f != null) as { g: Tag; i: number; f: number }[], [tags, keep, fps]);
 
   // playback: follow the playhead, skip removed parts
@@ -114,29 +114,55 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
   const isRemoved = (a: number, b: number) => removed.some((r) => a >= r.a - 0.05 && b <= r.b + 0.05);
   const segAt = segs.find((s) => t >= s.a && t < s.b);
 
-  // drag a part's edge (a split or the edge of a deleted part) to trim it
-  function startEdge(e: React.PointerEvent, x: number) {
-    e.stopPropagation(); e.preventDefault(); v.current?.pause();
+  // trim: drag either end of a part inward to cut that footage, or outward over a deleted stretch to bring it back
+  function startTrim(e: React.PointerEvent, s0: { a: number; b: number }, side: "L" | "R") {
+    e.stopPropagation(); e.preventDefault(); v.current?.pause(); setSel(null);
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    const i = bounds.findIndex((b) => near(b, x));
-    setBDrag({ orig: x, cur: x, lo: (bounds[i - 1] ?? 0) + 0.2, hi: (bounds[i + 1] ?? dur) - 0.2, x0: e.clientX });
+    const prev = removed.find((r) => near(r.b, s0.a)), next = removed.find((r) => near(r.a, s0.b));
+    if (side === "L") setTrim({ side, orig: s0.a, cur: s0.a, lo: prev ? prev.a : s0.a, hi: s0.b - 0.2, x0: e.clientX });
+    else setTrim({ side, orig: s0.b, cur: s0.b, lo: s0.a + 0.2, hi: next ? next.b : s0.b, x0: e.clientX });
   }
-  function moveEdge(e: React.PointerEvent) {
-    if (!bDrag) return;
-    const cur = +Math.min(bDrag.hi, Math.max(bDrag.lo, bDrag.orig + (e.clientX - bDrag.x0) / pps)).toFixed(2);
-    setBDrag({ ...bDrag, cur }); if (v.current) { v.current.currentTime = cur; setT(cur); }
+  function moveTrim(e: React.PointerEvent) {
+    if (!trim) return;
+    const raw = trim.orig + (e.clientX - trim.x0) / pps;
+    const cur = Math.round(Math.min(trim.hi, Math.max(trim.lo, raw)) * fps) / fps;
+    setTrim({ ...trim, cur }); if (v.current) { v.current.currentTime = cur; setT(cur); }
   }
-  function endEdge() {
-    if (!bDrag) return; const { orig, cur } = bDrag; setBDrag(null);
-    if (near(orig, cur)) return;
-    remember();
-    if (splits.some((x) => near(x, orig))) setSplits(splits.map((x) => (near(x, orig) ? cur : x)));
-    const m = +toMaster(cur, keep, fps).toFixed(3); let hit = false;
-    const next = removals.map((r, i) => { const q = removed0.find((z) => z.i === i); if (!q) return r;
-      if (near(q.a, orig)) { hit = true; return { ...r, start: m }; } if (near(q.b, orig)) { hit = true; return { ...r, end: m }; } return r; });
-    if (hit) onRemovals(next);
-    setSel(null); seek(cur);
+  function endTrim() {
+    if (!trim) return; const { side, orig, cur } = trim; setTrim(null);
+    if (Math.abs(orig - cur) < 0.5 / fps) return;
+    remember(); const M = (x: number) => +toMaster(x, keep, fps).toFixed(3);
+    const cutting = side === "R" ? cur < orig : cur > orig;
+    const touching = side === "R" ? removed0.find((r) => near(r.a, orig)) : removed0.find((r) => near(r.b, orig));
+    let next = [...removals];
+    if (touching) {                                   // grow or shrink the deleted stretch next to this edge
+      const r = touching, gone = side === "R" ? cur >= r.b - 0.05 : cur <= r.a + 0.05;
+      next = gone ? next.filter((_, i) => i !== r.i) : next.map((x, i) => (i !== r.i ? x : side === "R" ? { ...x, start: M(cur) } : { ...x, end: M(cur) }));
+    } else if (cutting) {
+      const [a, b] = side === "R" ? [cur, orig] : [orig, cur];
+      next.push({ start: M(a), end: M(b), note: `Trimmed ${short(a)}–${short(b)}` });
+    }
+    onRemovals(next); seek(side === "R" ? Math.min(cur, orig) : Math.max(cur, orig));
   }
+  function splitAt(x: number) {
+    x = Math.round(Math.max(0, Math.min(dur, x)) * fps) / fps;
+    if (x < 0.1 || x > dur - 0.1 || bounds.some((b) => Math.abs(b - x) < 0.1)) return;
+    remember(); setSplits([...splits, +x.toFixed(3)]); setSel(null);
+  }
+  // keyboard: V select · B cut · Space play · Delete removes the selected part · Cmd/Ctrl+B split at playhead · Cmd/Ctrl+Z undo
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      const tg = e.target as HTMLElement; if (tg && /INPUT|TEXTAREA|SELECT/.test(tg.tagName)) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); return; }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") { e.preventDefault(); split(); return; }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "v" || e.key === "V") setTool("select");
+      else if (e.key === "b" || e.key === "B" || e.key === "c" || e.key === "C") setTool("blade");
+      else if (e.key === " ") { e.preventDefault(); v.current?.paused ? v.current?.play() : v.current?.pause(); }
+      else if ((e.key === "Delete" || e.key === "Backspace") && sel?.kind === "seg" && !isRemoved(sel.a, sel.b)) { e.preventDefault(); deleteSeg(sel.a, sel.b); }
+    };
+    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
+  });
   // drag a name tag along the timeline (or stretch its end)
   function startTagDrag(e: React.PointerEvent, i: number, f: number, d: number, mode: "move" | "dur") {
     e.stopPropagation(); v.current?.pause(); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -264,11 +290,21 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
       {/* timeline under a fixed playhead */}
       <div className="cap-tl">
         <div ref={scroller} className="cap-scroll" onScroll={onScroll}
-          onPointerDown={() => { userScroll.current = true; v.current?.pause(); }} onPointerUp={() => { userScroll.current = false; }}
+          onPointerDown={(e) => { userScroll.current = true; v.current?.pause();
+            if (e.pointerType === "mouse" && tool === "select" && scroller.current) { pan.current = { x0: e.clientX, s0: scroller.current.scrollLeft, moved: false }; } }}
+          onPointerMove={(e) => { const p = pan.current; if (!p || !scroller.current) return; const dx = e.clientX - p.x0;
+            if (Math.abs(dx) > 4) { p.moved = true; scroller.current.scrollLeft = p.s0 - dx; } }}
+          onPointerUp={() => { if (pan.current?.moved) { justPanned.current = true; setTimeout(() => { justPanned.current = false; }, 0); } pan.current = null; userScroll.current = false; }}
+          onPointerLeave={() => { pan.current = null; setBladeAt(null); }}
           onWheel={() => { userScroll.current = true; v.current?.pause(); clearTimeout((scroller.current as unknown as { _t?: number })?._t); (scroller.current as unknown as { _t?: number })._t = window.setTimeout(() => { userScroll.current = false; }, 200); }}
           onTouchStart={() => { userScroll.current = true; v.current?.pause(); }} onTouchEnd={() => { setTimeout(() => { userScroll.current = false; }, 300); }}>
-          <div style={{ position: "relative", width: dur * pps + W, height: 150 }}
-            onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); seek((e.clientX - r.left - half) / pps); setSel(null); }}>
+          <div className={`cap-content${tool === "blade" ? " blade" : ""}${pan.current?.moved ? " panning" : ""}`} style={{ position: "relative", width: dur * pps + W, height: 150 }}
+            onPointerMove={(e) => { if (tool !== "blade") return; const r = e.currentTarget.getBoundingClientRect(); const x = (e.clientX - r.left - half) / pps; setBladeAt(x >= 0 && x <= dur ? x : null); }}
+            onClick={(e) => { if (justPanned.current) return; const r = e.currentTarget.getBoundingClientRect(); const x = (e.clientX - r.left - half) / pps;
+              if (tool === "blade") { splitAt(x); return; } seek(x); setSel(null); }}>
+            {tool === "blade" && bladeAt != null && (
+              <div className="cap-blade" style={{ left: half + bladeAt * pps }}><span>{tc(bladeAt)}</span></div>
+            )}
             <div className="cap-ruler" style={{ left: half }}>
               {ticks.map((x) => <span key={x} style={{ left: x * pps }}>{short(x)}</span>)}
             </div>
@@ -279,7 +315,7 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
                 const on = selSeg && Math.abs(selSeg.a - s.a) < 0.01 && Math.abs(selSeg.b - s.b) < 0.01;
                 return (
                   <div key={`${s.a}`} className={`cap-seg${gone ? " gone" : ""}${on ? " on" : ""}`} style={{ left: s.a * pps, width: Math.max(2, (s.b - s.a) * pps) }}
-                    onClick={(e) => { e.stopPropagation(); if (!userScroll.current) setSel(on ? null : { kind: "seg", a: s.a, b: s.b }); }}>
+                    onClick={(e) => { if (tool === "blade") return; e.stopPropagation(); if (justPanned.current) return; setSel(on ? null : { kind: "seg", a: s.a, b: s.b }); }}>
                     {!gone && shotBlocks.filter((q) => q.b > s.a && q.a < s.b).map((q, k) => (
                       <i key={k} style={{ left: (Math.max(q.a, s.a) - s.a) * pps, width: (Math.min(q.b, s.b) - Math.max(q.a, s.a)) * pps, background: camColor[q.c] }} />
                     ))}
@@ -290,11 +326,20 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
                   </div>
                 );
               })}
-              {bounds.slice(1, -1).map((x) => (
-                <div key={`h${x}`} className={`cap-handle${bDrag && near(bDrag.cur, x) ? " on" : ""}`} style={{ left: x * pps - 9 }} title="Drag to trim"
-                  onClick={(e) => e.stopPropagation()} onPointerDown={(e) => startEdge(e, x)} onPointerMove={moveEdge} onPointerUp={endEdge} onPointerCancel={endEdge}><i /></div>
+              {tool === "select" && segs.filter((q) => !isRemoved(q.a, q.b) && (q.b - q.a) * pps > 26).map((q) => (
+                <span key={`t${q.a}`}>
+                  <div className={`cap-trim L${trim?.side === "L" && near(trim.orig, q.a) ? " on" : ""}`} style={{ left: q.a * pps }} title="Drag to trim the start"
+                    onClick={(e) => e.stopPropagation()} onPointerDown={(e) => startTrim(e, q, "L")} onPointerMove={moveTrim} onPointerUp={endTrim} onPointerCancel={endTrim}><i /></div>
+                  <div className={`cap-trim R${trim?.side === "R" && near(trim.orig, q.b) ? " on" : ""}`} style={{ left: q.b * pps - 14 }} title="Drag to trim the end"
+                    onClick={(e) => e.stopPropagation()} onPointerDown={(e) => startTrim(e, q, "R")} onPointerMove={moveTrim} onPointerUp={endTrim} onPointerCancel={endTrim}><i /></div>
+                </span>
               ))}
-              {bDrag && <span className="cap-edge-time" style={{ left: bDrag.cur * pps }}>{tc(bDrag.cur)}</span>}
+              {trim && Math.abs(trim.cur - trim.orig) > 0.01 && (() => {
+                const a = Math.min(trim.cur, trim.orig), b = Math.max(trim.cur, trim.orig);
+                const cutting = trim.side === "R" ? trim.cur < trim.orig : trim.cur > trim.orig;
+                return <div className={`cap-trimzone${cutting ? " cut" : " back"}`} style={{ left: a * pps, width: (b - a) * pps }}><span>{cutting ? "Cut" : "Bring back"} {short(b - a)}</span></div>;
+              })()}
+              {trim && <span className="cap-edge-time" style={{ left: trim.cur * pps }}>{tc(trim.cur)}</span>}
             </div>
             {/* name tag track */}
             <div className="cap-track tags" style={{ top: 98, left: half, width: dur * pps }}>
@@ -319,11 +364,16 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
 
       {/* toolbar: what you can do right now */}
       <div className="cap-tools">
+        <span className="cap-modes" role="radiogroup" aria-label="Tool">
+          <button role="radio" aria-checked={tool === "select"} className={tool === "select" ? "on" : ""} onClick={() => setTool("select")} title="Select & trim (V)"><Icon name="pointer" size={20} /><span>Select</span></button>
+          <button role="radio" aria-checked={tool === "blade"} className={tool === "blade" ? "on" : ""} disabled={disabled} onClick={() => { setTool("blade"); setSel(null); }} title="Cut (B)"><Icon name="scissors" size={20} /><span>Cut</span></button>
+        </span>
         {!sel && (<>
-          <button className="tool" disabled={disabled} onClick={split}><Icon name="split" size={22} /><span>Split</span></button>
-          <button className="tool" disabled={disabled || !segAt} onClick={() => segAt && setSel({ kind: "seg", a: segAt.a, b: segAt.b })}><Icon name="scissors" size={22} /><span>Select part</span></button>
+          <button className="tool" disabled={disabled} onClick={split} title="Cut at the playhead (Ctrl/⌘ B)"><Icon name="split" size={22} /><span>Cut here</span></button>
           <button className="tool" disabled={disabled} onClick={addTag}><Icon name="text" size={22} /><span>Add name tag</span></button>
-          <span className="hint"><b>Drag</b> a name tag on the video to place it, or along the timeline to change when. <b>Split</b>, then drag a part&apos;s edge to trim or tap it to <b>Delete</b>.</span>
+          <span className="hint">{tool === "blade"
+            ? <><b>Cut tool:</b> click anywhere on the footage to cut it there. Switch back to <b>Select</b> (V) to pick a part and delete it.</>
+            : <><b>Drag the footage</b> to move through it. <b>Drag either end</b> of a part to trim it. Tap a part, then <b>Delete</b>. Need a cut in the middle? Use the <b>Cut</b> tool (B).</>}</span>
         </>)}
         {selSeg && (<>
           <span className="what">Part {short(selSeg.a)}–{short(selSeg.b)} <span className="dim">({short(selSeg.b - selSeg.a)})</span></span>

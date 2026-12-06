@@ -66,7 +66,7 @@ def _snap(b, words, db100):
 
 # Trailer looks. Each has a default caption style; any caption style can be paired with any look.
 STYLES = {
-    "cinematic":   {"label": "Cinematic",   "captions": "keyword",  "leaks": "soft",  "push": "in",    "dip": False, "bars": False, "grain": 0,
+    "cinematic":   {"label": "Cinematic",   "captions": "keyword",  "leaks": "none",  "push": "in",    "dip": False, "bars": False, "grain": 0,
                     "grade": ""},
     "hype":        {"label": "Hype",        "captions": "impact",   "leaks": "burst", "push": "punch", "dip": False, "bars": False, "grain": 0,
                     "grade": "eq=contrast=1.08:saturation=1.18,"},
@@ -74,6 +74,10 @@ STYLES = {
                     "grade": "eq=saturation=0.84:contrast=1.05,colorbalance=rs=0.04:gs=0.01:bs=-0.05,"},
     "clean":       {"label": "Clean",       "captions": "minimal",  "leaks": "none",  "push": "in",    "dip": False, "bars": False, "grain": 0,
                     "grade": ""},
+    "doac":        {"label": "Podcast",     "captions": "doac",     "leaks": "none",  "push": "slow",  "dip": False, "bars": False, "grain": 3,
+                    "grade": "eq=contrast=1.08:saturation=0.9:brightness=-0.01,colorbalance=rs=-0.02:bs=0.04:rh=0.04:bh=-0.03,vignette=PI/5,"},
+    "network":     {"label": "Promo",       "captions": "promo",    "leaks": "none",  "push": "in",    "dip": False, "bars": False, "grain": 0,
+                    "grade": "eq=brightness=0.02:saturation=1.1:contrast=1.04,", "wipe": True},
     "thriller":    {"label": "Thriller",    "captions": "spaced",   "leaks": "none",  "push": "slow",  "dip": False, "bars": False, "grain": 5,
                     "grade": "eq=saturation=0.55:contrast=1.14:brightness=-0.03,colorbalance=rs=-0.06:gs=-0.01:bs=0.08:rm=-0.03:bm=0.05,vignette=PI/4.2,"},
     "bright":      {"label": "Bright",      "captions": "boxed",    "leaks": "none",  "push": "in",    "dip": False, "bars": False, "grain": 0,
@@ -82,7 +86,8 @@ STYLES = {
                     "grade": "eq=contrast=1.16:saturation=1.05,", "whip": True},
 }
 CAPTIONS = {"keyword": "Keyword (bold + serif + color word)", "impact": "Impact (one big word at a time)",
-            "spaced": "Spaced (thin, wide-set capitals)", "boxed": "Boxed (white on the show color)",
+            "spaced": "Spaced (thin, wide-set capitals)", "doac": "Podcast (status line + a few big keywords)",
+            "promo": "Promo (show opener, guest name, keyword pills)", "boxed": "Boxed (white on the show color)",
             "subtitle": "Subtitle (full line, elegant)", "minimal": "Minimal (small lower line)"}
 ZOOM_SRC = "3840:2160"                                  # zoom from 4K so push-ins stay sharp (previews may lower it)
 BAR = 138                                                # 2.39:1 letterbox on 1080p
@@ -124,6 +129,43 @@ def _captions(kind: str, b: dict, ws: list, t0: float, t1: float, mode: str, acc
             return []
         return [f"drawtext=fontfile={SANS}:text='{_esc(w)}':fontsize={_fit(w, SANS, 210, 1700)}:fontcolor=white:x=(w-tw)/2:y=(h-th)/2"
                 f":borderw=8:bordercolor=black@0.6:shadowcolor={accent}:shadowx=8:shadowy=8"]
+    if kind == "doac":                                   # podcast trailer: who they are once, then only a few big keywords
+        out = []
+        st_ = b.get("_status")
+        if st_ is not None:
+            name, line = st_
+            out += [f"drawbox=x=96:y=h-262:w=6:h=96:color={accent}:t=fill:enable='between(t\\,0.3\\,4.5)'",
+                    f"drawtext=fontfile={SANS2}:text='{_esc(name.upper())}':fontsize=54:fontcolor=white:x=124:y=h-266:alpha='{fade(0.3, 0.3)}':{sh}:enable='lt(t\\,4.5)'"]
+            if line:
+                out.append(f"drawtext=fontfile={SEMI}:text='{_esc(line.upper())}':fontsize={_fit(line.upper(), SEMI, 34, 1500)}:fontcolor=white@0.85:x=124:y=h-200"
+                           f":alpha='{fade(0.55, 0.3)}':{sh}:enable='lt(t\\,4.5)'")
+        if big:
+            ta = when(big, 0.35); size = _fit(big, SANS, 150, 1500)
+            out.append(f"drawtext=fontfile={SANS}:text='{_esc(big)}':fontsize={size}:fontcolor=white:x=(w-tw)/2"
+                       f":y='h-{size + 150}+18*(1-min(1\\,max(0\\,t-{ta:.2f})/0.25))':alpha='{fade(ta, 0.18)}':{sh}")
+        return out
+    if kind == "promo":                                  # network promo: THIS WEEK ON / guest name super / keyword pills
+        out = []
+        op = b.get("_opener")
+        if op:
+            kicker, show = op
+            ks = "  ".join(" ".join(x) for x in kicker.split())
+            out += [f"drawtext=fontfile={SEMI}:text='{_esc(ks)}':fontsize=34:fontcolor=white:x=(w-tw)/2:y=360:alpha='{fade(0.15, 0.25)}':{sh}:enable='lt(t\\,3.2)'",
+                    f"drawtext=fontfile={SANS}:text='{_esc(show.upper())}':fontsize={_fit(show.upper(), SANS, 120, 1600)}:fontcolor=white:x=(w-tw)/2:y=420"
+                    f":box=1:boxcolor={accent}@0.92:boxborderw=26:alpha='{fade(0.35, 0.2)}':enable='lt(t\\,3.2)'"]
+        sp = b.get("_super")
+        if sp:
+            name, line = sp
+            out += [f"drawtext=fontfile={SANS2}:text='{_esc(name.upper())}':fontsize=50:fontcolor=white:x=110:y=h-250:box=1:boxcolor={accent}@0.95:boxborderw=16"
+                    f":alpha='{fade(0.25, 0.2)}':enable='lt(t\\,4)'"]
+            if line:
+                out.append(f"drawtext=fontfile={SEMI}:text='{_esc(line.upper())}':fontsize=32:fontcolor=0x111111:x=110:y=h-172:box=1:boxcolor=white@0.95:boxborderw=12"
+                           f":alpha='{fade(0.4, 0.2)}':enable='lt(t\\,4)'")
+        if big and not op:
+            ta = when(big, 0.3)
+            out.append(f"drawtext=fontfile={SANS}:text='{_esc(big)}':fontsize={_fit(big, SANS, 84, 1200)}:fontcolor=white:x=w-tw-120:y=120:box=1:boxcolor={accent}@0.95"
+                       f":boxborderw=20:alpha='{fade(ta, 0.15)}'")
+        return out
     if kind == "spaced":                                 # thriller: a few thin, wide-set capitals, low and quiet
         text = (lead or " ".join(w for _, _, w in ws if not is_filler(w))).strip().upper()
         if not text:
@@ -225,6 +267,8 @@ def _bite(base: Path, out: Path, nfr: int, st: dict, caps: str, b: dict, ws: lis
          "punch": f"if(lt(on\\,8)\\,1.12-0.015*on\\,1+0.025*(on-8)/{nfr})"}[st["push"]]
     f = f"scale={ZOOM_SRC}:flags=lanczos,zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps=30,{st['grade']}"
     dt = _captions(caps, b, ws, t0, t1, mode, accent, alert, st["bars"], when)
+    if st.get("wipe") and b.get("_wipe"):              # promo: a show-color panel sweeps across the cut
+        dt = [f"drawbox=x='-iw+iw*2*min(1\\,t/0.3)':y=0:w=iw:h=ih:color={accent}:t=fill:enable='lt(t\\,0.3)'"] + dt
     if st.get("whip"):                                   # editorial: a quick horizontal whip into every shot
         dt = ["avgblur=sizeX=110:sizeY=1:enable='lt(t\\,0.07)'", "avgblur=sizeX=45:sizeY=1:enable='between(t\\,0.07\\,0.14)'"] + dt
     if st["dip"]:
@@ -272,15 +316,36 @@ def _finish(video: Path, tmp: Path, name: str, tag: str, total: float, cuts: lis
 
 
 # ---------------------------------------------------------------- footage for one element (overridable for previews)
-def _shot_base(ctx: dict, k0: int, k1: int) -> tuple[Path, str] | None:
-    """Clean 1080p footage of the best shot for whoever speaks in [k0, k1), and where to put text (left/right/bottom)."""
-    key = (k0, k1)
+def _speaker(ctx: dict, k0: int, k1: int) -> int:
+    P = len(ctx["proj"].people); lab = ctx["path"][int(k0 / FPS * 10):int(k1 / FPS * 10)]; lab = lab[lab < P]
+    return int(np.bincount(lab).argmax()) if len(lab) else 0
+
+
+def _react_base(ctx: dict, k0: int, k1: int, ra: int) -> tuple[Path, str] | None:
+    """The speaker until `ra`, then the other person listening while the voice carries on (a reaction cut)."""
+    a = _shot_base(ctx, k0, ra)
+    if not a:
+        return None
+    other = next((i for i in range(len(ctx["proj"].people)) if i != _speaker(ctx, k0, k1)), None)
+    b = _shot_base(ctx, ra, k1, pid=ctx["proj"].people[other].id) if other is not None else None
+    if not b:
+        return _shot_base(ctx, k0, k1)
+    out = ctx["tmp"] / f"react_{k0}_{ra}_{k1}.mp4"
+    if not out.exists():
+        render.concat([a[0], b[0]], out)
+    return out, a[1]
+
+
+def _shot_base(ctx: dict, k0: int, k1: int, pid: str | None = None) -> tuple[Path, str] | None:
+    """Clean 1080p footage of the best shot for whoever speaks in [k0, k1) (or for `pid`), and where to put text."""
+    key = (k0, k1, pid)
     if key in ctx["shots"]:
         return ctx["shots"][key]
     proj, sync, fc, path = ctx["proj"], ctx["sync"], ctx["fc"], ctx["path"]
     t0, t1 = k0 / FPS, k1 / FPS; P = len(proj.people)
-    lab = path[int(t0 * 10):int(t1 * 10)]; lab = lab[lab < P]
-    pid = proj.people[int(np.bincount(lab).argmax())].id if len(lab) else proj.people[0].id
+    if pid is None:
+        lab = path[int(t0 * 10):int(t1 * 10)]; lab = lab[lab < P]
+        pid = proj.people[int(np.bincount(lab).argmax())].id if len(lab) else proj.people[0].id
     opts = multicam._shots_for(proj, pid); shot = crop = None
     for s in opts["primary"] + opts["alts"] + [a for a in proj.edit.angles if a.endswith(":wide")]:
         if s == ctx.get("prev") or not file_at(sync, s.split(":")[0], t0, t1):
@@ -493,12 +558,21 @@ def render_flow(ctx: dict, els: list[dict], flow: str, name: str, caps: str, fin
                 if el["t"] == "split":
                     base = _split_base(ctx, el["k0"], el["k1"])
                 if base is None:
-                    sb = _shot_base(ctx, el["k0"], el["k1"])
+                    sb = (_react_base(ctx, el["k0"], el["k1"], el["react_at"]) if el.get("react_at") else None) or _shot_base(ctx, el["k0"], el["k1"])
                     if not sb:
                         continue
                     base, mode = sb
                 c = "flash" if el.get("hit") else caps
-                clip = _bite(base, o, el["k1"] - el["k0"], st, c, el["b"], el["ws"], el["k0"] / FPS, el["k1"] / FPS, mode, accent, alert,
+                br = proj.brand; bb = dict(el["b"])
+                if el.get("status") is not None:
+                    bb["_status"] = (br.guest_line or "", el["status"] or br.guest_subline or "")
+                if el.get("opener"):
+                    bb["_opener"] = ("THIS WEEK ON", br.show_name)
+                if el.get("guest_super"):
+                    bb["_super"] = (br.guest_line or "", br.guest_subline or "")
+                if el.get("wipe"):
+                    bb["_wipe"] = True
+                clip = _bite(base, o, el["k1"] - el["k0"], st, c, bb, el["ws"], el["k0"] / FPS, el["k1"] / FPS, mode, accent, alert,
                              not clips and not st["dip"], tmp, log)
                 voice.append((el["k0"], el["k1"], bool(el.get("cliff"))))
             elif el["t"] == "black":
@@ -567,6 +641,23 @@ def render_flow(ctx: dict, els: list[dict], flow: str, name: str, caps: str, fin
             music = Path(score.pulse_score(mf, total, el_at(lambda e: e["t"] == "card" and e.get("kind") == "number"), title_at))
         else:
             music = Path(score.trailer_score(starts + [title_at], mf, title_seconds=3.0))
+    # sound design: booms on the big cuts and cliffhangers, a riser into the first line, swooshes on wipes
+    sfx_ev = []
+    for i, el in enumerate(els[:len(starts)]):
+        if el.get("boom") and el["t"] == "gap":
+            sfx_ev.append(("boom", starts[i]))
+        elif el.get("boom") and i + 1 < len(starts):
+            sfx_ev.append(("boom", starts[i + 1]))
+        if el.get("wipe"):
+            sfx_ev.append(("whoosh", starts[i]))
+    sfx_ev.append(("boom", title_at))
+    sfx = tmp / f"sfx_{tag}.wav"; score.sfx_track(sfx, total, sfx_ev, riser_to=starts[1] if flow == "podcast" and len(starts) > 1 else None)
+    drops = [(starts[i] - 0.35, starts[i] + (((voice[i][1] - voice[i][0]) / FPS) if isinstance(voice[i], tuple) else voice[i] / FPS))
+             for i, el in enumerate(els[:len(starts)]) if el.get("emotional") or el["t"] == "gap" or el.get("cliff")]
+    if music and drops:                                  # the music falls away under the big moments and on cliffhangers
+        expr = "+".join(f"between(t,{a:.2f},{b:.2f})" for a, b in drops)
+        dm = tmp / f"music_{tag}_drops.wav"
+        run(["ffmpeg", "-v", "error", "-y", "-i", str(music), "-af", f"volume='if({expr},0.12,1)':eval=frame", str(dm)]); music = dm
     if music:
         lift = starts[min(len(starts) - 1, max(1, round(len(starts) * 0.78)))]
         run(["ffmpeg", "-v", "error", "-y", "-i", str(vw), "-i", str(music), "-filter_complex",
@@ -577,6 +668,10 @@ def render_flow(ctx: dict, els: list[dict], flow: str, name: str, caps: str, fin
              "-map", "[a]", "-ar", str(SR), "-c:a", "pcm_s16le", str(mix)])
     else:
         run(["ffmpeg", "-v", "error", "-y", "-i", str(vw), "-af", f"apad=whole_dur={total:.3f},aformat=channel_layouts=stereo", "-c:a", "pcm_s16le", str(mix)])
+    mixed = tmp / f"mix2_{tag}.wav"
+    run(["ffmpeg", "-v", "error", "-y", "-i", str(mix), "-i", str(sfx), "-filter_complex",
+         "[1:a]aformat=channel_layouts=stereo,volume=0.55[s];[0:a][s]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[a]",
+         "-map", "[a]", "-ar", str(SR), "-c:a", "pcm_s16le", str(mixed)]); mix = mixed
     label = f"{flows.FLOWS[flow].replace(' ', '')}_{STYLES[name]['label']}" + ("" if caps == st["captions"] else f"_{caps.title()}")
     out = out_dir / f"{stem}_{label}.mp4"
     render.mux(video, mix, out)
@@ -613,7 +708,7 @@ def title_card(proj: Project, fc, sync, tmp: Path, style: str = "cinematic") -> 
     lines = [f"drawtext=fontfile={mf}:text='{_esc(main if style != 'documentary' else b.show_name)}':fontsize={_fit(main, mf, 128, 1700)}:fontcolor=white:x=(w-tw)/2:y=330"]
     if sub:
         spaced = "   ".join(" ".join(word) for word in sub.split())      # "O F   P R O   A T H L E T E S"
-        lines.append(f"drawtext=fontfile={SEMI}:text='{_esc(spaced)}':fontsize={_fit(spaced, SEMI, 40, 1600)}:fontcolor={acc}:x=(w-tw)/2:y=480")
+        lines.append(f"drawtext=fontfile={SEMI}:text='{_esc(spaced)}':fontsize={_fit(spaced, SEMI, 40, 1600)}:fontcolor={'white' if style in ('network', 'bright') else acc}:x=(w-tw)/2:y=480")
     lines.append("drawbox=x=(iw-240)/2:y=560:w=240:h=4:color=white@0.8:t=fill")
     if b.episode_label:
         lines.append(f"drawtext=fontfile={SEMI}:text='{_esc(b.episode_label.upper())}':fontsize=44:fontcolor=white@0.9:x=(w-tw)/2:y=610")
@@ -621,11 +716,19 @@ def title_card(proj: Project, fc, sync, tmp: Path, style: str = "cinematic") -> 
         lines.append(f"drawtext=fontfile={SANS}:text='{_esc(b.guest_line.upper())}':fontsize={_fit(b.guest_line.upper(), SANS, 76, 1600)}:fontcolor=white:x=(w-tw)/2:y=675")
     if b.guest_subline:
         lines.append(f"drawtext=fontfile={MED}:text='{_esc(b.guest_subline)}':fontsize=40:fontcolor=white@0.85:x=(w-tw)/2:y=775")
+    tune = (getattr(proj.outputs, "promo_tagline", "") or "").strip().upper()
+    if style == "doac":                                  # podcast trailer: where to watch, quietly
+        t_ = "  ".join(" ".join(x) for x in (tune or "FULL EPISODE OUT NOW").split())
+        lines.append(f"drawtext=fontfile={SEMI}:text='{_esc(t_)}':fontsize={_fit(t_, SEMI, 34, 1600)}:fontcolor={acc}:x=(w-tw)/2:y=880")
+    elif style == "network":                             # promo: the tune-in line, big and boxed
+        t_ = tune or "WATCH THE FULL EPISODE"
+        lines.append(f"drawtext=fontfile={SANS2}:text='{_esc(t_)}':fontsize={_fit(t_, SANS2, 56, 1500)}:fontcolor={acc}:x=(w-tw)/2:y=870:box=1:boxcolor=white:boxborderw=18")
     out = tmp / f"card_{style}.mp4"
     fin = "fade=t=in:st=0:d=0.12" if style == "hype" else "fade=t=in:st=0:d=0.6" if style == "documentary" else "fade=t=in:st=0:d=0.35"
     run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", str(bg), "-filter_complex",
          "[0:v]scale=1920:1080,gblur=sigma=28,eq=brightness=-0.22:saturation=0.75,"
-         + {"bright": f"drawbox=x=0:y=0:w=iw:h=ih:color={acc}@0.88:t=fill,", "editorial": f"drawbox=x=0:y=0:w=iw:h=ih:color=0x0A0A0C@0.9:t=fill,drawbox=x=56:y=300:w=14:h=480:color={acc}:t=fill,",
+         + {"network": f"drawbox=x=0:y=0:w=iw:h=ih:color={acc}@0.9:t=fill,", "doac": "drawbox=x=0:y=0:w=iw:h=ih:color=black@0.86:t=fill,",
+            "bright": f"drawbox=x=0:y=0:w=iw:h=ih:color={acc}@0.88:t=fill,", "editorial": f"drawbox=x=0:y=0:w=iw:h=ih:color=0x0A0A0C@0.9:t=fill,drawbox=x=56:y=300:w=14:h=480:color={acc}:t=fill,",
             "thriller": "drawbox=x=0:y=0:w=iw:h=ih:color=black@0.8:t=fill,"}.get(style, "drawbox=x=0:y=0:w=iw:h=ih:color=black@0.35:t=fill,")
          + ",".join(lines) + f",{fin},fade=t=out:st=2.4:d=0.6,format=yuv420p[v]",
          "-map", "[v]", "-frames:v", "90", "-r", str(FPS)] + render.ENC + [str(out)])

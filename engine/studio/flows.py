@@ -14,6 +14,8 @@ from . import llm
 from .media import FPS
 
 FLOWS = {
+    "podcast": "Podcast trailer",
+    "promo": "Network promo",
     "classic": "Classic arc",
     "cold_open": "Cold open",
     "questions": "Questions",
@@ -23,6 +25,8 @@ FLOWS = {
 }
 # each format has its own identity: (look, caption style, card design, music)
 IDENTITY = {
+    "podcast":   ("doac",        "doac",     "glow",      "trailer"),
+    "promo":     ("network",     "promo",    "solid",     "promo"),
     "classic":   ("cinematic",   "keyword",  "glow",      "epic"),
     "cold_open": ("thriller",    "spaced",   "glow",      "tension"),
     "questions": ("bright",      "boxed",    "solid",     "upbeat"),
@@ -56,6 +60,14 @@ def fallback(flow: str, bites: list[dict]) -> dict:
     b = list(bites)
     if not b:
         return {}
+    if flow == "podcast":
+        return {"hook": b[:1], "context": "", "beats": [{"start": x["start"], "end": x["end"], "keyword": x.get("big", ""),
+                                                          "react": x["end"] - x["start"] > 4, "emotional": i == len(b) - 3}
+                                                         for i, x in enumerate(b[1:-2])],
+                "cliffhangers": [{"start": x["start"], "cut_at": x["start"] + (x["end"] - x["start"]) * 0.55} for x in b[-2:-1]], "ending": b[-1]}
+    if flow == "promo":
+        return {"opener_start": -1, "opener_end": -1, "moments": [{"start": x["start"], "end": min(x["end"], x["start"] + 5), "keyword": x.get("big", "")}
+                                                                  for x in b[:4]], "tag": "WATCH THE FULL EPISODE"}
     if flow == "cold_open":
         last = b[-1]
         return {"open": b[0], "build": b[1:-1][:5], "cliff": {**last, "cut_at": last["start"] + (last["end"] - last["start"]) * 0.55}}
@@ -96,7 +108,43 @@ def elements(flow: str, p: dict, snap) -> list[dict]:
         if (text or "").strip():
             out.append({"t": "card", "kind": kind, "text": text.strip(), "sub": (sub or "").strip(), "n": _sec(secs * FPS)})
 
-    if flow == "cold_open":
+    if flow == "podcast":
+        guest_status = True
+        for b in (p.get("hook") or [])[:2]:
+            if shot({**b, "big": ""}, boom=True, who="guest"):
+                pass
+        if out:
+            out[-1]["status"] = p.get("context") or ""          # who they are, over the first shot
+
+        def cliff(c):
+            s = snap({"start": c["start"], "end": float(c["cut_at"]) + 2})
+            if s and float(c["cut_at"]) * FPS - s[0] >= FPS * 1.2:
+                k1 = int(round(float(c["cut_at"]) * FPS))
+                out.append({"t": "shot", "k0": s[0], "k1": k1, "ws": [w for w in s[2] if w[0] < float(c["cut_at"])], "b": {"big": ""}, "cliff": True})
+                out.append({"t": "gap", "n": _sec(0.45 * FPS), "boom": True})
+        beats = (p.get("beats") or [])[:8]; cl = (p.get("cliffhangers") or [])[:2]
+        for i, b in enumerate(beats):
+            st = shot({"start": b["start"], "end": b["end"], "big": (b.get("keyword") or "").upper(), "lead": "", "serif": ""},
+                      emotional=bool(b.get("emotional")), boom=bool(b.get("keyword")))
+            if st and b.get("react") and (st[1] - st[0]) > 4 * FPS:
+                out[-1]["react_at"] = st[0] + int((st[1] - st[0]) * 0.55)
+            if i == 2 and cl:
+                cliff(cl[0])
+        if p.get("ending"):
+            shot({**p["ending"], "big": ""}, emotional=True)
+        if len(cl) > 1:
+            cliff(cl[1])
+        out.append({"t": "gap", "n": _sec(0.6 * FPS)})
+    elif flow == "promo":
+        a0, a1 = float(p.get("opener_start", -1)), float(p.get("opener_end", -1))
+        if a0 >= 0 and a1 > a0 + 1:
+            shot({"start": a0, "end": a1, "big": ""}, opener=True)
+        for i, m in enumerate((p.get("moments") or [])[:4]):
+            s = shot({"start": m["start"], "end": m["end"], "big": (m.get("keyword") or "").upper()}, wipe=bool(out), guest_super=(i == 0))
+        if out and not out[0].get("opener"):
+            out[0]["opener"] = True
+        out.append({"t": "card", "kind": "promo_tag", "text": (p.get("tag") or "").upper(), "sub": "", "n": _sec(1.8 * FPS)})
+    elif flow == "cold_open":
         s = snap(p.get("open") or {})
         if s:
             out.append({"t": "black", "k0": s[0], "k1": s[1], "ws": s[2], "b": p["open"]})

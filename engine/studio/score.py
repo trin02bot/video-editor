@@ -314,3 +314,24 @@ def pulse_score(out_path, total: float, hits: list[float], title_at: float, bpm:
         tr = _t(1.2); rise = ss.sosfilt(ss.butter(2, 2000, "hp", fs=SR, output="sos"), r.standard_normal(len(tr))) * (tr / tr[-1]) ** 2
         _put(buf, rise, h - 1.2, 0.3); _put(buf, _boom(1.5), h, 0.7)
     return _save(buf, out_path)
+
+
+def sfx_track(out_path, total: float, events: list[tuple[str, float]], riser_to: float | None = None, seed: int = 21) -> str:
+    """Trailer sound design: deep booms on the big cuts, quick whooshes on wipes, a riser into the first line."""
+    r = np.random.default_rng(seed); buf = _bus(total)
+    for kind, t in events:
+        if kind == "boom":
+            _put(buf, _reverb(_boom(2.2, seed + int(t * 10))), t, 0.9)
+        elif kind == "whoosh":
+            tw = _t(0.45); n = r.standard_normal(len(tw)); env = np.sin(np.pi * tw / tw[-1]) ** 2
+            sweep = ss.sosfilt(ss.butter(2, [600, 6000], "bp", fs=SR, output="sos"), n) * env
+            _put(buf, sweep, t - 0.22, 0.45)
+    if riser_to and riser_to > 1.0:
+        tr = _t(min(2.5, riser_to)); n = ss.sosfilt(ss.butter(2, 1500, "hp", fs=SR, output="sos"), r.standard_normal(len(tr)))
+        tone = np.sin(2 * np.pi * np.cumsum(200 + 900 * (tr / tr[-1]) ** 2) / SR) * 0.3
+        _put(buf, (n * 0.6 + tone) * (tr / tr[-1]) ** 2.5, riser_to - len(tr) / SR, 0.5)
+    if not np.abs(buf).max():
+        buf[0] = 1e-6
+    buf = buf / max(1e-6, np.abs(buf).max()) * 0.8
+    wavfile.write(str(out_path), SR, np.stack([buf, buf], 1).astype(np.float32))
+    return str(out_path)

@@ -161,6 +161,19 @@ def pick_trailer(proj: Project, lines: str, avoid: list[tuple[float, float]]) ->
 
 
 TRAILER_FLOWS = {
+    "podcast": ("A Diary-of-a-CEO style podcast trailer (60-80 s) that tells a STORY, not a list of quotes. HOOK: 1-2 lines "
+                "that flip what the viewer expects (the most surprising or counter-intuitive thing said), guest on camera. "
+                "CONTEXT: one short line of on-screen text saying who the guest is and why they matter (max 8 words, e.g. "
+                "'30 years serving Mississippi's hungriest families'). BEATS: 5-8 lines in story order - a lesson that earns "
+                "trust, stakes, an emotional turn (mark emotional=true on the line where the music should fall away), a "
+                "host question or two; mark react=true on lines long enough (4 s+) to cut to the other person listening; "
+                "give a 1-2 word on-screen KEYWORD only for the 3-4 strongest lines (empty otherwise). CLIFFHANGERS: 2 "
+                "answers that get cut off right before the payoff (start, and cut_at where the voice should stop "
+                "mid-thought, at least 1.5 s in). ENDING: one quiet, resonant line to finish on."),
+    "promo": ("A 25-35 s network-TV promo, like a daytime talk show spot. OPENER: the host welcoming or introducing on "
+              "camera (opener_start/opener_end, 2-5 s, or -1 if none). MOMENTS: 3-4 quick, warm or funny or moving "
+              "moments (2-5 s each) that make people want to tune in, each with a 1-3 word KEYWORD. TAG: a promo line "
+              "for the end card (max 6 words, e.g. 'A CONVERSATION ABOUT SERVICE')."),
     "cold_open": ("Open on one intriguing line heard over a BLACK screen (no picture yet), then 4-6 lines that escalate in tension and "
                   "get shorter, then a CLIFFHANGER: a line that is cut off right before its payoff (give cut_at, the second where the "
                   "voice should stop mid-thought, at least 1.2 s after its start)."),
@@ -187,6 +200,14 @@ def trailer_plan(proj: Project, lines: str, flow: str, avoid: list[tuple[float, 
     arr = lambda item: {"type": "array", "items": item}
     obj = lambda props: {"type": "object", "additionalProperties": False, "required": list(props), "properties": props}
     schemas = {
+        "podcast": obj({"hook": arr(bite), "context": _str("who the guest is, max 8 words"),
+                        "beats": arr(obj({"start": _num("start s"), "end": _num("end s"), "keyword": _str("1-2 word on-screen keyword or empty"),
+                                          "react": {"type": "boolean"}, "emotional": {"type": "boolean"}})),
+                        "cliffhangers": arr(obj({"start": _num("start s"), "cut_at": _num("stop the voice here, mid-thought")})),
+                        "ending": bite}),
+        "promo": obj({"opener_start": _num("host opener start s, or -1"), "opener_end": _num("end s, or -1"),
+                      "moments": arr(obj({"start": _num("start s"), "end": _num("end s"), "keyword": _str("1-3 words")})),
+                      "tag": _str("end card line, max 6 words")}),
         "cold_open": obj({"open": bite, "build": arr(bite), "cliff": obj({"start": _num("start s"), "cut_at": _num("cut the voice here, mid-thought"),
                                                                            "lead": _str("set-up words"), "serif": _str("italic words or empty"), "big": _str("keyword")})}),
         "questions": obj({"rounds": arr(obj({"question": _str("on-screen question"), "ask_start": _num("host asking it: start s, or -1"),

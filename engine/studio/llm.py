@@ -160,6 +160,72 @@ def pick_trailer(proj: Project, lines: str, avoid: list[tuple[float, float]]) ->
     return r["bites"] if r else None
 
 
+TRAILER_FLOWS = {
+    "podcast": ("A Diary-of-a-CEO style podcast trailer (60-80 s) that tells a STORY, not a list of quotes. HOOK: 1-2 lines "
+                "that flip what the viewer expects (the most surprising or counter-intuitive thing said), guest on camera. "
+                "CONTEXT: one short line of on-screen text saying who the guest is and why they matter (max 8 words, e.g. "
+                "'30 years serving Mississippi's hungriest families'). BEATS: 5-8 lines in story order - a lesson that earns "
+                "trust, stakes, an emotional turn (mark emotional=true on the line where the music should fall away), a "
+                "host question or two; mark react=true on lines long enough (4 s+) to cut to the other person listening; "
+                "give a 1-2 word on-screen KEYWORD only for the 3-4 strongest lines (empty otherwise). CLIFFHANGERS: 2 "
+                "answers that get cut off right before the payoff (start, and cut_at where the voice should stop "
+                "mid-thought, at least 1.5 s in). ENDING: one quiet, resonant line to finish on."),
+    "promo": ("A 25-35 s network-TV promo, like a daytime talk show spot. OPENER: the host welcoming or introducing on "
+              "camera (opener_start/opener_end, 2-5 s, or -1 if none). MOMENTS: 3-4 quick, warm or funny or moving "
+              "moments (2-5 s each) that make people want to tune in, each with a 1-3 word KEYWORD. TAG: a promo line "
+              "for the end card (max 6 words, e.g. 'A CONVERSATION ABOUT SERVICE')."),
+    "cold_open": ("Open on one intriguing line heard over a BLACK screen (no picture yet), then 4-6 lines that escalate in tension and "
+                  "get shorter, then a CLIFFHANGER: a line that is cut off right before its payoff (give cut_at, the second where the "
+                  "voice should stop mid-thought, at least 1.2 s after its start)."),
+    "questions": ("3 rounds. Each round: a short on-screen QUESTION (max 8 words, ALL CAPS-friendly, the kind viewers want answered), "
+                  "optionally the host asking it on camera (ask_start/ask_end, or -1 when nobody asks it out loud), then 1-2 answer "
+                  "lines from the guest. Finish with a closer card (max 6 words, e.g. 'THE ANSWERS MIGHT SURPRISE YOU')."),
+    "montage": ("10-14 HITS: very short punchy phrases (0.4-1.6 s each, a few words) that sound great back to back on a beat, each "
+                "with the one word to flash on screen; vary speakers; then one HERO line (4-8 s) with the most emotional or quotable "
+                "moment, played after the music drops out."),
+    "three_act": ("3 ACTS with a 1-3 word chapter title each (like 'THE CALLING', 'THE COST', 'THE PURPOSE') and 2 lines each: "
+                  "act 1 sets up who they are, act 2 the struggle or turn, act 3 the payoff."),
+    "countdown": ("A countdown of 3 things from the episode: a topic card (e.g. '3 THINGS NOBODY TELLS YOU ABOUT SERVICE', max 9 "
+                  "words, start with the number 3) and 3 items, each a 2-5 word label and the line that delivers it, ordered #3 -> #1 "
+                  "with the strongest last."),
+}
+
+
+def trailer_plan(proj: Project, lines: str, flow: str, avoid: list[tuple[float, float]]) -> dict | None:
+    """A trailer built on a specific structure (see TRAILER_FLOWS), with each line's on-screen treatment."""
+    bite = {"type": "object", "additionalProperties": False, "required": ["start", "end", "lead", "serif", "big"],
+            "properties": {"start": _num("start of the line in seconds"), "end": _num("end of the line in seconds"),
+                           "lead": _str("2-5 words from the line, set-up"), "serif": _str("2-6 words from the line in italics, or empty"),
+                           "big": _str("the 1-2 word punchline keyword, caps")}}
+    arr = lambda item: {"type": "array", "items": item}
+    obj = lambda props: {"type": "object", "additionalProperties": False, "required": list(props), "properties": props}
+    schemas = {
+        "podcast": obj({"hook": arr(bite), "context": _str("who the guest is, max 8 words"),
+                        "beats": arr(obj({"start": _num("start s"), "end": _num("end s"), "keyword": _str("1-2 word on-screen keyword or empty"),
+                                          "react": {"type": "boolean"}, "emotional": {"type": "boolean"}})),
+                        "cliffhangers": arr(obj({"start": _num("start s"), "cut_at": _num("stop the voice here, mid-thought")})),
+                        "ending": bite}),
+        "promo": obj({"opener_start": _num("host opener start s, or -1"), "opener_end": _num("end s, or -1"),
+                      "moments": arr(obj({"start": _num("start s"), "end": _num("end s"), "keyword": _str("1-3 words")})),
+                      "tag": _str("end card line, max 6 words")}),
+        "cold_open": obj({"open": bite, "build": arr(bite), "cliff": obj({"start": _num("start s"), "cut_at": _num("cut the voice here, mid-thought"),
+                                                                           "lead": _str("set-up words"), "serif": _str("italic words or empty"), "big": _str("keyword")})}),
+        "questions": obj({"rounds": arr(obj({"question": _str("on-screen question"), "ask_start": _num("host asking it: start s, or -1"),
+                                             "ask_end": _num("end s, or -1"), "answers": arr(bite)})), "closer": _str("closing card text")}),
+        "montage": obj({"hits": arr(obj({"start": _num("start s"), "end": _num("end s"), "word": _str("the word to flash")})), "hero": bite}),
+        "three_act": obj({"acts": arr(obj({"title": _str("chapter title"), "bites": arr(bite)}))}),
+        "countdown": obj({"topic": _str("topic card"), "items": arr(obj({"label": _str("2-5 word label"), "bite": bite}))}),
+    }
+    if flow not in schemas:
+        return None
+    prompt = (f"Build a 30-45 second trailer for this episode of {proj.brand.show_name} (guest: {proj.brand.guest_line}, "
+              f"{proj.brand.guest_subline}) using this STRUCTURE:\n{TRAILER_FLOWS[flow]}\n"
+              f"Every line is a complete phrase from ONE speaker with exact times from the transcript. Make it feel new and "
+              f"intriguing, not a list of quotes; the viewer should need to watch the episode. Avoid ranges {avoid}.\n"
+              f"Transcript with timestamps in seconds:\n{lines}")
+    return _ask(proj, prompt, schemas[flow])
+
+
 def post_captions(proj: Project, clips: list[dict]) -> list[str] | None:
     schema = {"type": "object", "additionalProperties": False, "required": ["captions"],
               "properties": {"captions": {"type": "array", "items": _str("post caption")}}}

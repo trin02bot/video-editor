@@ -195,7 +195,7 @@ def publish(job, proj, outputs: dict, done: set | None = None):
     items = []
     for k, v in outputs.items():
         if isinstance(v, list):
-            items += [({"parts": "part", "viral": "viral", "thumbnails": "thumbnail", "stills": "clip_still"}.get(k, "short"), f) for f in v]
+            items += [({"parts": "part", "viral": "viral", "thumbnails": "thumbnail", "stills": "clip_still", "trailers": "trailer", "trailer_previews": "trailer_preview"}.get(k, "short"), f) for f in v]
         elif v:
             items.append((KIND_OF.get(k, k), v))
     for kind, f in items:
@@ -263,6 +263,18 @@ def export_excerpt(job):
         msg = str(e) if isinstance(e, ValueError) else "The export didn't work. Try again."
         print("excerpt failed:", e, flush=True)
         update("jobs", job["id"], status="failed", finished_at="now()", error=msg)
+
+
+def music_library(org: str, dst: Path) -> dict[str, list[str]]:
+    """Songs the studio uploaded, by mood (footage/<org>/music/<mood>/...), downloaded once."""
+    out: dict[str, list[str]] = {}
+    for mood in ("trailer", "emotional", "promo"):
+        r = http.post(f"{URL}/storage/v1/object/list/footage", json={"prefix": f"{org}/music/{mood}/", "limit": 100})
+        if r.status_code >= 400:
+            continue
+        names = [o["name"] for o in r.json() if o.get("name") and not o["name"].startswith(".")]
+        out[mood] = [str(download("footage", f"{org}/music/{mood}/{n}", dst / mood / n)) for n in sorted(names)]
+    return {k: v for k, v in out.items() if v}
 
 
 def fast_export(job):
@@ -361,6 +373,11 @@ def handle(job):
         except fetch.LinkError as e:
             update("jobs", job["id"], status="failed", error=f"Footage link problem: {e}", finished_at="now()")
             update("projects", job["project_id"], status="failed"); return
+    if job["kind"] in ("full", "redo"):               # the studio's own music library (uploaded on the Brand kits page)
+        try:
+            proj.music_library = music_library(select("projects", id=job["project_id"])[0]["org_id"], pdir / "music")
+        except Exception as e:
+            print("music library skipped:", e, flush=True)
     if job["kind"] in ("full", "redo"):               # what worked before for this show steers the clip picker
         try:
             from . import social
@@ -396,8 +413,12 @@ def handle(job):
             if job["kind"] == "redo":
                 pipeline.invalidate(proj, params.get("stage", "edit"))
             delivered: set = set()
+            if params.get("trailer_styles"):          # e.g. previews of new trailer looks
+                proj.outputs.trailer_styles = params["trailer_styles"]
+            rename = (lambda k: "trailer_previews" if k == "trailers" else k) if params.get("preview") else (lambda k: k)
             outputs = pipeline.run(proj, params.get("only"),
-                                   on_output=lambda k, v: on_output(job, proj, k, v, delivered))
+                                   on_output=lambda k, v: on_output(job, proj, rename(k), v, delivered))
+            outputs = {rename(k): v for k, v in outputs.items()}
             publish(job, proj, outputs, delivered)
             outputs = {}
         publish(job, proj, outputs)

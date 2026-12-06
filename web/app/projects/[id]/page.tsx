@@ -285,6 +285,8 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const skippedFile = (kind: string, title: string) => { const n = +(title.match(/^(?:Short|Viral)(\d+)/i)?.[1] ?? 0); const it = planItems.find((x) => x.kind === kind && x.n === n); return !!it && isSkipped(it); };
   const thumbs = outputs.find((g) => g.kind === "thumbnail")?.items ?? [];
   const trailer = latest("trailer");
+  const trailers = outputs.find((g) => g.kind === "trailer")?.items ?? [];
+  const previews = shown.filter((d) => d.kind === "trailer_preview");
   const zip = latest("clips_zip");
   const curT = (tab2 ?? "clips");
   const flowStep = !files.length && !video.length ? 0 : unfinished.length ? 0 : !mapped ? 1 : !eDel ? 2 : 3;
@@ -673,12 +675,32 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
           </div>
         </>) : <p className="muted">{working ? "Viral clips are made after the regular clips." : "No viral clips in this edit yet. They're made with every new edit (Settings › Update edit)."}</p>)}
 
-        {curT === "trailer" && (trailer && urls[trailer.id] ? (
-          <div style={{ maxWidth: 900 }}>
-            <video className="thumb" style={{ aspectRatio: "16 / 9", borderRadius: 18 }} controls playsInline preload="metadata" src={`${urls[trailer.id]}#t=0.1`} />
-            <div className="row" style={{ marginTop: 12 }}>{urls[`dl:${trailer.id}`] && <a className="btn ghost" href={urls[`dl:${trailer.id}`]}><Icon name="download" size={16} />Download trailer</a>}</div>
-          </div>
-        ) : <p className="muted">{working ? "The trailer is made after the episode." : "No trailer in this edit."}</p>)}
+        {curT === "trailer" && (<>
+          {admin && previews.length > 0 && (
+            <div className="card" style={{ marginBottom: 18, borderColor: "rgba(245,184,75,.5)" }}>
+              <strong>Trailer previews</strong> <span className="dim" style={{ fontSize: 13 }}>· only you can see these. Clients get them once you approve.</span>
+              <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", marginTop: 12 }}>
+                {previews.map((d) => (
+                  <div key={d.id}>
+                    <div style={{ fontWeight: 600, marginBottom: 6 }}>{d.title.replace(/^.*?_Trailer_/, "").replace(/_/g, " · ")}</div>
+                    {urls[d.id] ? <video className="thumb" style={{ aspectRatio: "16 / 9", borderRadius: 14 }} controls playsInline preload="metadata" src={`${urls[d.id]}#t=0.1`} /> : <div className="ph" style={{ aspectRatio: "16/9" }} />}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {trailers.length ? (
+            <div className="grid" style={{ gridTemplateColumns: trailers.length > 1 ? "repeat(auto-fit, minmax(320px, 1fr))" : "1fr", maxWidth: trailers.length > 1 ? undefined : 900 }}>
+              {trailers.map((d) => (
+                <div key={d.id}>
+                  {trailers.length > 1 && <div style={{ fontWeight: 600, marginBottom: 6 }}>{d.title.replace(/^.*?_Trailer_?/i, "").replace(/_/g, " · ") || "Trailer"}</div>}
+                  {urls[d.id] ? <video className="thumb" style={{ aspectRatio: "16 / 9", borderRadius: 18 }} controls playsInline preload="metadata" src={`${urls[d.id]}#t=0.1`} /> : <div className="ph" style={{ aspectRatio: "16/9" }} />}
+                  <div className="row" style={{ marginTop: 12 }}>{urls[`dl:${d.id}`] && <a className="btn ghost" href={urls[`dl:${d.id}`]}><Icon name="download" size={16} />Download</a>}</div>
+                </div>
+              ))}
+            </div>
+          ) : <p className="muted">{working ? "The trailer is made after the episode." : "No trailer in this edit."}</p>}
+        </>)}
 
         {curT === "posts" && <PostsList projectId={p.id} />}
         {curT === "youtube" && (<>

@@ -98,6 +98,8 @@ class Outputs:
     youtube: bool = True
     thumbnails: bool = True                # YouTube thumbnails (guest cut-out + headline)
     skip_clips: list = field(default_factory=list)   # [{start, end}] clips the user turned down at the framing check
+    trailer_styles: list = field(default_factory=lambda: [{"style": "cinematic"}])   # [{style, captions}] see trailer.STYLES
+    promo_tagline: str = ""                # trailer end card, e.g. "NEW EPISODES SUNDAYS 7PM"
     caption_style: str = "pop"             # clip captions: pop | karaoke | bold | boxed | minimal | word
     viral: int = 5                         # extra clips built around proven viral hook formats (0 = none)                   # YouTube title + description with chapters
     lower_thirds: dict = field(default_factory=dict)   # {on, name_color, accent, sub_color, box, box_opacity, position}

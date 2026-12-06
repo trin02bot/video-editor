@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/useAuth";
 import Icon from "@/components/Icon";
+import MusicLibrary from "@/components/MusicLibrary";
 import LowerThirds, { type LTStyle } from "@/components/LowerThirds";
 import type { BrandKit } from "@/lib/types";
 
@@ -94,6 +95,8 @@ export default function BrandKits() {
           )}
         </div>
       ))}
+      <h2 id="trailer-music">Trailer <em>music.</em></h2>
+      <MusicLibrary />
     </>
   );
 }

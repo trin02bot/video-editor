@@ -711,7 +711,8 @@ def title_card(proj: Project, fc, sync, tmp: Path, style: str = "cinematic") -> 
         lines.append(f"drawtext=fontfile={SEMI}:text='{_esc(spaced)}':fontsize={_fit(spaced, SEMI, 40, 1600)}:fontcolor={'white' if style in ('network', 'bright') else acc}:x=(w-tw)/2:y=480")
     lines.append("drawbox=x=(iw-240)/2:y=560:w=240:h=4:color=white@0.8:t=fill")
     if b.episode_label:
-        lines.append(f"drawtext=fontfile={SEMI}:text='{_esc(b.episode_label.upper())}':fontsize=44:fontcolor=white@0.9:x=(w-tw)/2:y=610")
+        el = b.episode_label.strip(); el = f"Episode {el}" if el.isdigit() else el            # "1" -> "EPISODE 1"
+        lines.append(f"drawtext=fontfile={SEMI}:text='{_esc(el.upper())}':fontsize=44:fontcolor=white@0.9:x=(w-tw)/2:y=610")
     if b.guest_line:
         lines.append(f"drawtext=fontfile={SANS}:text='{_esc(b.guest_line.upper())}':fontsize={_fit(b.guest_line.upper(), SANS, 76, 1600)}:fontcolor=white:x=(w-tw)/2:y=675")
     if b.guest_subline:

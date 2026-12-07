@@ -30,14 +30,29 @@ export default function AppShell({ children }: { children: ReactNode }) {
   if (path === "/login" || path === "/reset" || path.startsWith("/r/")) return <div className="shell">{children}</div>;
   const initials = (name || email || "?").split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
   const nav = [
-    { href: "/", label: "Shows", on: path === "/" || (path.startsWith("/projects/") && path !== "/projects/new") },
+    { href: "/", label: "Studio", on: path === "/" },
+    { href: "/shows", label: "Shows", on: path.startsWith("/shows") || (path.startsWith("/projects/") && path !== "/projects/new") },
     { href: "/reels", label: "Reels", on: path.startsWith("/reels") },
     { href: "/brand-kits", label: "Brand kits", on: path.startsWith("/brand-kits") },
     { href: "/account", label: "Plan", on: path.startsWith("/account") },
     { href: `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`${APP_NAME} help`)}`, label: "Help", on: false },
   ];
   return (
-    <div className="shell">
+    <div className="shell with-rail">
+      <aside className="rail" aria-label="Studio navigation">
+        <a href="/" aria-label={`${APP_NAME} home`} className="rail-logo"><Logo /></a>
+        <a className="btn rail-upload" href="/projects/new"><Icon name="upload" size={16} />Upload episode</a>
+        <a className="btn ghost rail-upload" href="/reels"><Icon name="film" size={16} />Upload reels</a>
+        <nav aria-label="Main" className="rail-nav">
+          {nav.map((n) => <a key={n.label} href={n.href} className={n.on ? "active" : ""} aria-current={n.on ? "page" : undefined}>{n.label}</a>)}
+        </nav>
+        <div className="rail-foot">
+          <div className="rail-who">{name || email}</div>
+          <a href="/account">Account &amp; plan</a>
+          <button className="quiet" onClick={async () => { await supabase.auth.signOut(); location.href = "/login"; }}><Icon name="logout" size={16} />Sign out</button>
+          <Powered />
+        </div>
+      </aside>
       <header className="topnav">
         <div className="in">
           <a href="/" aria-label={`${APP_NAME} home`}><Logo /></a>
@@ -60,7 +75,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
       <main>{children}</main>
-      <footer className="footer"><Powered /></footer>
+      <footer className="footer rail-hide"><Powered /></footer>
     </div>
   );
 }

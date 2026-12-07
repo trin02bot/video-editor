@@ -294,3 +294,21 @@ def reel_opening(model: str, transcript: str, show: str) -> dict | None:
               f"viewers stop scrolling, and the post caption. Use only ideas the speaker actually says; never invent facts.\n\n"
               f"Transcript:\n{transcript}")
     return _ask(_P(), prompt, schema, max_tokens=2000)
+
+
+def content_pack(proj: Project, transcript: str) -> dict | None:
+    """Carousel title + exact quotes, and a newsletter / blog post, from the episode's own words."""
+    schema = {"type": "object", "additionalProperties": False,
+              "required": ["carousel_title", "quotes", "newsletter_title", "newsletter_body"],
+              "properties": {
+                  "carousel_title": _str("cover headline for an Instagram carousel, max 6 words, the episode's big idea"),
+                  "quotes": {"type": "array", "items": _str("a quote copied WORD FOR WORD from the transcript, 6-18 words, that stands alone")},
+                  "newsletter_title": _str("email / blog headline, max 10 words"),
+                  "newsletter_body": _str("400-600 words in markdown: a warm opening, 3 short sections with ### subheads built from what was "
+                                          "said (quote the speakers exactly where you quote), and a closing line inviting readers to watch the "
+                                          "full episode: [link]. No emojis. Never invent facts, numbers or stories.")}}
+    b = proj.brand
+    prompt = (f"Episode of {b.show_name} ({b.episode_label}). Guests: {b.guest_line} {b.guest_subline}.\n"
+              f"Write a carousel (title + 4 quotes) and a newsletter from this transcript. Quotes must be copied exactly.\n\n"
+              f"Transcript:\n{transcript[:60000]}")
+    return _ask(proj, prompt, schema)

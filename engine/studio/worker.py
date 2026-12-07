@@ -159,6 +159,8 @@ def project_yaml(job, pdir: Path, quick: bool = False) -> Path:
         "cameras": cfg_cams, "audio_tracks": cfg_tracks,
         "brand": {"show_name": bk.get("show_name", ""), "show_subtitle": bk.get("show_subtitle", ""),
                   "accent": bk.get("accent", "#6EC1FF"), "alert": bk.get("alert", "#FF4D4D"),
+                  "secondary": bk.get("secondary") or "", "ink": bk.get("ink") or "", "paper": bk.get("paper") or "",
+                  "highlight": bk.get("highlight") or "", "fonts": bk.get("fonts") or {},
                   "episode_label": p.get("episode_label", ""), "guest_line": p.get("guest_line", ""),
                   "guest_subline": p.get("guest_subline", "")},
         "edit": {"angles": p.get("angles") or [], "removals": p.get("removals") or [], "cameras": out.get("camera_overrides") or []},
@@ -185,7 +187,7 @@ def sync_status(job_id: str, status_file: Path, stop: threading.Event):
 
 KIND_OF = {"reel": "reel", "episode": "episode", "trailer": "trailer", "transcript": "transcript", "srt": "srt", "post_captions": "post_captions",
            "youtube": "youtube", "clips_zip": "clips_zip", "viral_meta": "viral_meta", "rough": "rough", "shorts_meta": "shorts_meta", "clip_plan": "clip_plan"}
-CTYPE = {".json": "application/json", ".zip": "application/zip", ".mp4": "video/mp4", ".mov": "video/quicktime", ".txt": "text/plain", ".srt": "application/x-subrip", ".jpg": "image/jpeg"}
+CTYPE = {".json": "application/json", ".zip": "application/zip", ".mp4": "video/mp4", ".mov": "video/quicktime", ".txt": "text/plain", ".srt": "application/x-subrip", ".jpg": "image/jpeg", ".png": "image/png", ".md": "text/markdown"}
 
 
 def publish(job, proj, outputs: dict, done: set | None = None):
@@ -195,7 +197,7 @@ def publish(job, proj, outputs: dict, done: set | None = None):
     items = []
     for k, v in outputs.items():
         if isinstance(v, list):
-            items += [({"parts": "part", "viral": "viral", "thumbnails": "thumbnail", "stills": "clip_still", "trailers": "trailer", "trailer_previews": "trailer_preview", "template_previews": "reel_template"}.get(k, "short"), f) for f in v]
+            items += [({"parts": "part", "viral": "viral", "thumbnails": "thumbnail", "stills": "clip_still", "trailers": "trailer", "trailer_previews": "trailer_preview", "template_previews": "reel_template", "carousel": "carousel"}.get(k, "short"), f) for f in v]
         elif v:
             items.append((KIND_OF.get(k, k), v))
     for kind, f in items:

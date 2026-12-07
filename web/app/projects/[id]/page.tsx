@@ -162,7 +162,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   async function deleteProject() {
     if (!confirmProject) { setConfirmProject(true); setTimeout(() => setConfirmProject(false), 6000); return; }
     await supabase.from("jobs").insert({ project_id: p!.id, kind: "delete", params: {} });
-    window.location.href = "/";
+    window.location.href = "/shows";
   }
   async function deleteFootageNow() {
     if (!confirmDelete) { setConfirmDelete(true); setTimeout(() => setConfirmDelete(false), 6000); return; }
@@ -298,7 +298,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
       {/* header */}
       <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-end", gap: 18 }}>
         <div style={{ minWidth: 0 }}>
-          <Link href="/" className="muted" style={{ fontSize: 15 }}>{showName || "Your shows"}</Link>
+          <Link href="/shows" className="muted" style={{ fontSize: 15 }}>{showName || "Your shows"}</Link>
           <h1 style={{ marginTop: 6 }}>{p.episode_label ? `${p.episode_label} · ` : ""}{p.name}</h1>
           <div className="row" style={{ gap: 14 }}>
             <span className={`pill-status ${status.cls}`}>{status.label}</span>
@@ -319,6 +319,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
                 {outputs.some((g) => g.kind === "part") && <a href="#" onClick={(e) => { e.preventDefault(); setTab2("settings"); setTimeout(() => document.getElementById("parts")?.scrollIntoView({ behavior: "smooth" }), 50); }}>Full-quality parts (for your editor)</a>}
               </div>
             </details>
+            <Link className="btn dl" href={`/projects/${p.id}/pack`}><Icon name="grid" size={18} />Content pack</Link>
             <Link className="btn ghost" href={`/projects/${p.id}/edit`}><Icon name="scissors" size={18} />Edit video</Link>
             <Link className="btn" href={`/projects/${p.id}/review`}>{p.review_status === "approved" ? "Review notes" : "Review & approve"}</Link>
           </div>

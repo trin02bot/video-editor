@@ -175,6 +175,22 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
                 out["youtube"] = str(deliver.youtube(proj, tw, proj.out_dir / f"{proj.name}_YouTube.txt")); S.output("youtube", out["youtube"])
             except Exception as e:
                 S.log(f"youtube: skipped ({str(e).splitlines()[0][:160]})")
+        if proj.limit is None and proj.outputs.content_pack:      # carousel + newsletter from the episode's own words
+            try:
+                from . import carousel
+                text = " ".join(w[2] for w in tw if not transcribe.is_filler(w[2]))
+                r = llm.content_pack(proj, text) or {}
+                quotes = carousel.verified(r.get("quotes") or [], text)[:4] or carousel.fallback_quotes(text)
+                if quotes:
+                    title = r.get("carousel_title") or proj.brand.episode_label or proj.brand.show_name or "New episode"
+                    out["carousel"] = [str(x) for x in carousel.build(proj.brand, title, quotes, proj.out_dir / "carousel")]
+                    S.output("carousel", out["carousel"])
+                if r.get("newsletter_body"):
+                    out["newsletter"] = str(carousel.newsletter(r.get("newsletter_title") or title, r["newsletter_body"],
+                                                                proj.out_dir / f"{proj.name}_Newsletter.md"))
+                    S.output("newsletter", out["newsletter"])
+            except Exception as e:
+                S.log(f"content pack: skipped ({str(e).splitlines()[0][:160]})")
     S.stage("color"); gains = render.color_match(proj, sy, S.log); render.grade(proj, sy, gains, S.log)
     S.stage("audio"); final_master = audio.level(proj, path, segs, S.log, src=audio.mix_cameras(proj, sy, path, segs, S.log))
     ep_dir = proj.work_dir / "episode"; ep_dir.mkdir(exist_ok=True)

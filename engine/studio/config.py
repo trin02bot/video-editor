@@ -48,6 +48,11 @@ class Brand:
     guest_subline: str = ""                # e.g. "Parents of AJ Finley"
     accent: str = "#6EC1FF"
     alert: str = "#FF4D4D"
+    secondary: str = ""                    # reel / carousel palette (empty = derived from accent)
+    ink: str = ""
+    paper: str = ""
+    highlight: str = ""
+    fonts: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -96,6 +101,7 @@ class Outputs:
     srt: bool = True
     post_captions: bool = True
     youtube: bool = True
+    content_pack: bool = True              # Instagram carousel + newsletter / blog post from the episode
     thumbnails: bool = True                # YouTube thumbnails (guest cut-out + headline)
     skip_clips: list = field(default_factory=list)   # [{start, end}] clips the user turned down at the framing check
     trailer_styles: list = field(default_factory=lambda: [{"style": "cinematic"}])   # [{style, captions}] see trailer.STYLES

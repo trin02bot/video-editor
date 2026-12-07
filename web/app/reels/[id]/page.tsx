@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/useAuth";
 import Icon from "@/components/Icon";
-import { FIELDS, SETTINGS, TEMPLATES, choices, setting, type Line, type Reel, type TemplateId } from "@/lib/reels";
+import { FIELDS, SETTINGS, STYLES, TEMPLATES, choices, isEditorial, setting, type Line, type Reel, type TemplateId } from "@/lib/reels";
 import { friendlyError } from "@/lib/guide";
 import type { Deliverable, Job } from "@/lib/types";
 
@@ -138,6 +138,17 @@ export default function ReelPage({ params }: { params: { id: string } }) {
 
         <div className="reel-side">
           <section className="card">
+            <h3 style={{ margin: "0 0 10px" }}>Style</h3>
+            <div className="style-grid" role="radiogroup" aria-label="Reel style">
+              {STYLES.map((st) => (
+                <button key={st.id} role="radio" aria-checked={(r.caption_style ?? "editorial") === st.id} className={`style-opt${(r.caption_style ?? "editorial") === st.id ? " on" : ""}`}
+                  onClick={() => change((x) => ({ ...x, caption_style: st.id }))}>
+                  <strong>{st.name}</strong><span className="dim">{st.blurb}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+          {isEditorial(r) ? null : <section className="card">
             <div className="row" style={{ justifyContent: "space-between" }}>
               <h3 style={{ margin: 0 }}>Opening</h3>
               <label className="row" style={{ gap: 8, margin: 0, fontSize: 14 }}>
@@ -169,16 +180,11 @@ export default function ReelPage({ params }: { params: { id: string } }) {
                 <button key={s} className={`chip${(r.opening_seconds ?? 4) === s ? " on" : ""}`} onClick={() => change((x) => ({ ...x, opening_seconds: s }))}>{s}s</button>
               ))}
             </div>
-          </section>
+          </section>}
 
           <section className="card">
             <div className="row" style={{ justifyContent: "space-between" }}>
-              <h3 style={{ margin: 0 }}>Captions</h3>
-              <span className="row" style={{ gap: 6 }}>
-                {([["pop", "Bold pop"], ["clean", "Clean"]] as const).map(([id, n]) => (
-                  <button key={id} className={`chip${(r.caption_style ?? "pop") === id ? " on" : ""}`} onClick={() => change((x) => ({ ...x, caption_style: id }))}>{n}</button>
-                ))}
-              </span>
+              <h3 style={{ margin: 0 }}>Words on screen</h3>
             </div>
             <p className="dim" style={{ fontSize: 13, margin: "6px 0 10px" }}>Fix any word or spelling. Changing words never moves the cuts.</p>
             {lines.length === 0 && <p className="muted" style={{ fontSize: 14 }}>The words appear here after the first edit.</p>}
@@ -203,9 +209,9 @@ export default function ReelPage({ params }: { params: { id: string } }) {
           <section className="card">
             <h3 style={{ margin: "0 0 4px" }}>Edits</h3>
             <p className="dim" style={{ fontSize: 13, margin: "0 0 8px" }}>All on by default. Switch off anything you don’t want.</p>
-            {SETTINGS.filter((s) => s.id !== "opening").map((s) => (
+            {SETTINGS.filter((s) => s.id !== "opening" && !(isEditorial(r) && s.id === "emphasis")).map((s) => (
               <label key={s.id} className="toggle-row">
-                <span>{s.label}</span>
+                <span>{isEditorial(r) && s.id === "captions" ? "Words on screen (kinetic type)" : s.label}</span>
                 <input type="checkbox" role="switch" checked={setting(r, s.id)} onChange={(e) => change((x) => ({ ...x, settings: { ...x.settings, [s.id]: e.target.checked } }))} />
               </label>
             ))}

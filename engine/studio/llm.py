@@ -312,3 +312,22 @@ def content_pack(proj: Project, transcript: str) -> dict | None:
               f"Write a carousel (title + 4 quotes) and a newsletter from this transcript. Quotes must be copied exactly.\n\n"
               f"Transcript:\n{transcript[:60000]}")
     return _ask(proj, prompt, schema)
+
+
+def reel_phrases(model: str, words: list[str]) -> list[dict] | None:
+    """Split a reel's words into on-screen phrases and mark each phrase's payoff (shown big)."""
+    class _P:
+        llm_model = model
+    item = {"type": "object", "additionalProperties": False, "required": ["start", "end", "hero_start"],
+            "properties": {"start": {"type": "integer"}, "end": {"type": "integer"}, "hero_start": {"type": "integer"}}}
+    schema = {"type": "object", "additionalProperties": False, "required": ["phrases"],
+              "properties": {"phrases": {"type": "array", "items": item}}}
+    numbered = " ".join(f"{i}:{w}" for i, w in enumerate(words))
+    prompt = ("You are designing kinetic on-screen text for a short vertical video. Split the spoken words into phrases of "
+              "3-9 words that follow natural speech. In each phrase, the last 1-3 words that carry the meaning (the payoff, e.g. "
+              "'a blessing in disguise', 'body language', 'relax') are shown big; the words before them are a small lead-in. "
+              "Return every word exactly once, in order, as index ranges: start, end (inclusive) and hero_start (first payoff word, "
+              "start <= hero_start <= end). Avoid starting a payoff on a filler word like 'the', 'to' or 'a' unless needed.\n\n"
+              f"Words: {numbered}")
+    r = _ask(_P(), prompt, schema, max_tokens=8000)
+    return r["phrases"] if r else None

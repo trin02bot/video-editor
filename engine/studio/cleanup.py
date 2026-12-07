@@ -47,6 +47,7 @@ def _get(h: httpx.Client, path: str) -> list[dict]:
 def delete_project_footage(h: httpx.Client, project_id: str, data_dir: Path | None, log=print) -> int:
     cams = [c["id"] for c in _get(h, f"cameras?select=id&project_id=eq.{project_id}")]
     paths = [f["storage_path"] for f in _get(h, f"files?select=storage_path&camera_id=in.({','.join(cams)})") if f.get("storage_path")] if cams else []
+    paths = [x for x in paths if f"/{project_id}/" in f"/{x}"]       # never another project's files
     for i in range(0, len(paths), 500):                       # storage API: delete objects in batches
         r = h.request("DELETE", f"{URL}/storage/v1/object/footage", json={"prefixes": paths[i:i + 500]})
         r.raise_for_status()
@@ -64,6 +65,9 @@ def delete_project(h: httpx.Client, project_id: str, data_dir: Path | None, log=
     cams = [c["id"] for c in _get(h, f"cameras?select=id&project_id=eq.{project_id}")]
     footage = [f["storage_path"] for f in _get(h, f"files?select=storage_path&camera_id=in.({','.join(cams)})") if f.get("storage_path")] if cams else []
     dels = [d["storage_path"] for d in _get(h, f"deliverables?select=storage_path&project_id=eq.{project_id}") if d.get("storage_path")]
+    # only ever delete objects stored in this project's own folder (<org>/<project>/...): never another project's files
+    footage = [x for x in footage if f"/{project_id}/" in f"/{x}"]
+    dels = [x for x in dels if f"/{project_id}/" in f"/{x}"]
     for bucket, paths in (("footage", footage), ("deliverables", dels)):
         for i in range(0, len(paths), 500):
             r = h.request("DELETE", f"{URL}/storage/v1/object/{bucket}", json={"prefixes": paths[i:i + 500]}); r.raise_for_status()

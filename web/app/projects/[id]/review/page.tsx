@@ -135,7 +135,7 @@ export default function Review({ params }: { params: { id: string } }) {
         <span className="row" style={{ gap: 14 }}><h1 style={{ margin: 0 }}>Review</h1><span className={`pill-status ${st.cls}`}>{st.label}</span></span>
         <span className="row" style={{ gap: 10 }}>
           <Link className="btn ghost" href={`/projects/${p.id}/edit`}><Icon name="scissors" size={18} />Edit video</Link>
-          {exportUrl && <a className="btn ghost" href={exportUrl}><Icon name="download" size={18} />Export episode</a>}
+          {exportUrl && <a className="btn dl" href={exportUrl}><Icon name="download" size={18} />Export episode</a>}
           <button className="ghost" onClick={shareLink}><Icon name="copy" size={18} />{shared || "Share review link"}</button>
         </span>
       </div>

@@ -109,7 +109,7 @@ def _dropbox(url: str, dest: Path, log, exts) -> None:
     import httpx
     tmp = dest / ".download.part"
     with httpx.stream("GET", url, follow_redirects=True, timeout=httpx.Timeout(60, read=600),
-                      headers={"User-Agent": "ShowRunnerAI/1.0"}) as r:
+                      headers={"User-Agent": "EpisodeOS/1.0"}) as r:
         if r.status_code in (401, 403, 404, 409):
             raise LinkError("Dropbox wouldn't share this link. Use a shared link with \"Anyone with the link\" access.")
         r.raise_for_status()

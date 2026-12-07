@@ -30,7 +30,7 @@ export default function Processing({ job, admin, onRetry }: { job: Job; admin?: 
       <div style={{ position: "relative", width: 132, height: 132, flex: "0 0 auto" }} role="progressbar" aria-label="Processing progress" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
         <svg width="132" height="132" viewBox="0 0 132 132" aria-hidden="true" style={{ transform: "rotate(-90deg)" }}>
           <circle cx="66" cy="66" r={R} stroke="rgba(255,255,255,0.08)" strokeWidth="8" fill="none" />
-          <circle cx="66" cy="66" r={R} stroke={job.status === "failed" ? "#FF5A6E" : "#2F8BFF"} strokeWidth="8" fill="none" strokeLinecap="round"
+          <circle cx="66" cy="66" r={R} stroke={job.status === "failed" ? "#FF5A6E" : "#19E3A1"} strokeWidth="8" fill="none" strokeLinecap="round"
             strokeDasharray={C} strokeDashoffset={C * (1 - (job.progress ?? 0))} style={{ transition: "stroke-dashoffset .6s", filter: "drop-shadow(0 0 8px rgba(47,139,255,.6))" }} />
         </svg>
         <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }}>

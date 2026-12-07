@@ -1,23 +1,24 @@
 import { APP_NAME } from "@/lib/brand";
 
-/** App mark (Tubbs Marketing family): a white play triangle with a Tubbs-blue waveform. */
+/** EpisodeOS mark: a 2x2 grid of cameras; the green top-left square is the "active camera". */
 export function LogoMark({ size = 30 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
-      <path d="M6 6.5v19l13.5-9.5L6 6.5Z" fill="#F5F5F4" />
-      <path d="M22.5 12v8M26 9v14M29.5 13v6" stroke="#2F8BFF" strokeWidth="2.6" strokeLinecap="round" />
+      <rect x="2" y="2" width="13" height="13" rx="3.5" fill="#19E3A1" />
+      <rect x="17" y="2" width="13" height="13" rx="3.5" fill="#1E1E24" />
+      <rect x="2" y="17" width="13" height="13" rx="3.5" fill="#1E1E24" />
+      <rect x="17" y="17" width="13" height="13" rx="3.5" fill="#1F6FFF" />
     </svg>
   );
 }
 
+/** Wordmark: "Episode" in Sora 700 followed by a small blue-to-green "OS" pill. */
 export default function Logo({ size = 28 }: { size?: number }) {
-  // last word styled as the accent when it is short ("AI", "TV", "Pro"); the name itself lives in lib/brand.ts
-  const words = APP_NAME.split(" "); const last = words[words.length - 1];
-  const tail = words.length > 1 && last.length <= 4 ? last : ""; const head = tail ? words.slice(0, -1).join(" ") : APP_NAME;
+  const head = APP_NAME.endsWith("OS") ? APP_NAME.slice(0, -2) : APP_NAME;
   return (
-    <span className="logo">
+    <span className="logo" aria-label={APP_NAME}>
       <LogoMark size={size} />
-      <span className="word">{head}{tail && <> <span className="ai">{tail}</span></>}</span>
+      <span className="word">{head}{APP_NAME.endsWith("OS") && <span className="os">OS</span>}</span>
     </span>
   );
 }

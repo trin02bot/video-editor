@@ -5,7 +5,7 @@ import Icon from "@/components/Icon";
 /** "Download all clips": the zip the editor made, or (older episodes) one built here in the browser. */
 export default function DownloadAll({ zipUrl, files, name }: { zipUrl?: string; files: { url: string; name: string }[]; name: string }) {
   const [pct, setPct] = useState<number | null>(null); const [err, setErr] = useState("");
-  if (zipUrl) return <a className="btn" href={zipUrl}><Icon name="download" size={16} />Download all clips (.zip)</a>;
+  if (zipUrl) return <a className="btn dl primary" href={zipUrl}><Icon name="download" size={16} />Download all clips (.zip)</a>;
   async function build() {
     setErr(""); setPct(0);
     try {
@@ -24,7 +24,7 @@ export default function DownloadAll({ zipUrl, files, name }: { zipUrl?: string; 
   }
   return (
     <span className="row" style={{ gap: 8 }}>
-      <button onClick={build} disabled={pct != null || !files.length}><Icon name="download" size={16} />{pct != null ? `Zipping… ${pct.toFixed(0)}%` : "Download all clips (.zip)"}</button>
+      <button className="dl primary" onClick={build} disabled={pct != null || !files.length}><Icon name="download" size={16} />{pct != null ? `Zipping… ${pct.toFixed(0)}%` : "Download all clips (.zip)"}</button>
       {err && <span className="bad" style={{ fontSize: 13 }}>{err}</span>}
     </span>
   );

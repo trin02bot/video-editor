@@ -275,3 +275,22 @@ def thumb_texts(proj: Project, lines: str, n: int = 3) -> list[dict] | None:
               f"in the episode. Transcript with timestamps:\n{lines[:120000]}")
     r = _ask(proj, prompt, schema, max_tokens=2000)
     return r["thumbs"][:n] if r else None
+
+
+def reel_opening(model: str, transcript: str, show: str) -> dict | None:
+    """Wording for a reel's opening template and its post caption. Short, punchy, and only from what was said."""
+    class _P:                                          # _ask only needs the model name
+        llm_model = model
+    schema = {"type": "object", "additionalProperties": False,
+              "required": ["kicker", "line1", "line2", "big_word", "sub", "post_caption"],
+              "properties": {
+                  "kicker": _str("2-3 word topic label in caps, e.g. PARENTING TIP"),
+                  "line1": _str("first half of a hook headline, max 16 characters"),
+                  "line2": _str("second half of the hook headline, max 16 characters; the payoff words"),
+                  "big_word": _str("one powerful word from the idea, max 8 letters, e.g. CALM"),
+                  "sub": _str("a short line under the big word, max 40 characters, ideally a phrase the speaker said"),
+                  "post_caption": _str("social post caption: a hook line, one sentence of context, 3 hashtags; no emojis")}}
+    prompt = (f"This is a short vertical video{f' for {show}' if show else ''}. Write the on-screen opening text that makes "
+              f"viewers stop scrolling, and the post caption. Use only ideas the speaker actually says; never invent facts.\n\n"
+              f"Transcript:\n{transcript}")
+    return _ask(_P(), prompt, schema, max_tokens=2000)

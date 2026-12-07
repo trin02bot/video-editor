@@ -31,6 +31,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const initials = (name || email || "?").split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
   const nav = [
     { href: "/", label: "Shows", on: path === "/" || (path.startsWith("/projects/") && path !== "/projects/new") },
+    { href: "/reels", label: "Reels", on: path.startsWith("/reels") },
     { href: "/brand-kits", label: "Brand kits", on: path.startsWith("/brand-kits") },
     { href: "/account", label: "Plan", on: path.startsWith("/account") },
     { href: `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`${APP_NAME} help`)}`, label: "Help", on: false },

@@ -75,6 +75,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
     if (a.data?.brand_kit_id) supabase.from("brand_kits").select("accent, show_name, lower_thirds").eq("id", a.data.brand_kit_id).maybeSingle().then(({ data }) => setKit(data));
     const camIds = (c.data ?? []).map((x: Camera) => x.id);
     if (camIds.length) supabase.from("files").select("id, camera_id, storage_path, original_name, bytes, uploaded, source_url").in("camera_id", camIds).then(({ data }) => setFiles((data ?? []) as FileRow[]));
+    if (a.data?.kind === "reel") { location.replace(`/reels/${a.data.id}`); return; }      // reels have their own page
     setP(a.data); setPeople(b.data ?? []); setCams(c.data ?? []); setJobs(d.data ?? []); setDels(e.data ?? []);
     const t = await supabase.from("transcripts").select("updated_at, keep, keep_fps, shots").eq("project_id", params.id).maybeSingle();   // no words: they're big
     setHasWords(!!t.data);

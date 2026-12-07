@@ -183,7 +183,7 @@ def sync_status(job_id: str, status_file: Path, stop: threading.Event):
             pass
 
 
-KIND_OF = {"episode": "episode", "trailer": "trailer", "transcript": "transcript", "srt": "srt", "post_captions": "post_captions",
+KIND_OF = {"reel": "reel", "episode": "episode", "trailer": "trailer", "transcript": "transcript", "srt": "srt", "post_captions": "post_captions",
            "youtube": "youtube", "clips_zip": "clips_zip", "viral_meta": "viral_meta", "rough": "rough", "shorts_meta": "shorts_meta", "clip_plan": "clip_plan"}
 CTYPE = {".json": "application/json", ".zip": "application/zip", ".mp4": "video/mp4", ".mov": "video/quicktime", ".txt": "text/plain", ".srt": "application/x-subrip", ".jpg": "image/jpeg"}
 
@@ -195,7 +195,7 @@ def publish(job, proj, outputs: dict, done: set | None = None):
     items = []
     for k, v in outputs.items():
         if isinstance(v, list):
-            items += [({"parts": "part", "viral": "viral", "thumbnails": "thumbnail", "stills": "clip_still", "trailers": "trailer", "trailer_previews": "trailer_preview"}.get(k, "short"), f) for f in v]
+            items += [({"parts": "part", "viral": "viral", "thumbnails": "thumbnail", "stills": "clip_still", "trailers": "trailer", "trailer_previews": "trailer_preview", "template_previews": "reel_template"}.get(k, "short"), f) for f in v]
         elif v:
             items.append((KIND_OF.get(k, k), v))
     for kind, f in items:
@@ -338,6 +338,59 @@ def fast_export(job):
         update("jobs", jid, status="failed", finished_at="now()", error=msg)
 
 
+def reel_job(job):
+    """Edit one reel (projects.kind = 'reel'): one video in, the branded reel + captions + cover out."""
+    import re
+    from . import reels
+    jid, pid = job["id"], job["project_id"]
+    last = [0.0]
+
+    def log(msg):
+        print(msg, flush=True)
+        try:
+            update("jobs", jid, stage="editing", log=[str(msg)])
+        except httpx.HTTPError:
+            pass
+
+    def progress(f):
+        if f - last[0] >= 0.03 or f >= 1:
+            last[0] = f
+            try:
+                update("jobs", jid, stage="editing", progress=round(min(f, 1.0) * 0.95, 3))
+            except httpx.HTTPError:
+                pass
+    try:
+        p = select("projects", id=pid)[0]
+        kit = (select("brand_kits", id=p["brand_kit_id"]) or [{}])[0] if p.get("brand_kit_id") else {}
+        files = sorted([f for c in select("cameras", project_id=pid) for f in select("files", camera_id=c["id"]) if f.get("uploaded")],
+                       key=lambda f: f["position"])
+        if not files:
+            raise ValueError("This reel's video hasn't finished uploading.")
+        f = files[0]; pdir = DATA / pid
+        update("jobs", jid, stage="download", progress=0.01)
+        if f.get("source_url"):
+            src = fetch.fetch(f["source_url"], pdir / "footage" / "link", log)[0]
+        else:
+            src = str(download("footage", f["storage_path"], pdir / "footage" / Path(f["storage_path"]).name, log))
+        try:
+            music = [x for mood in ("promo", "emotional") for x in music_library(p["org_id"], pdir / "music").get(mood, [])]
+        except Exception as e:
+            print("music library skipped:", e, flush=True); music = []
+        name = re.sub(r"[^A-Za-z0-9]+", "_", p.get("name") or "Reel").strip("_")[:60] or "Reel"
+        res = reels.run(src, pdir / "reel", pdir / "out" / jid, name, p.get("reel") or {}, kit, music,
+                        whisper_model=os.environ.get("STUDIO_REEL_WHISPER", "medium.en"), log=log, progress=progress)
+        cur = select("projects", id=pid)[0].get("reel") or {}          # the client may have edited while it rendered
+        update("projects", pid, reel={**cur, "auto": res["auto"]})
+        publish(job, None, res["outputs"])
+        update("jobs", jid, status="done", stage="done", progress=1.0, finished_at="now()")
+        update("projects", pid, status="review")
+    except Exception as e:
+        msg = str(e) if isinstance(e, (ValueError, fetch.LinkError)) else "The reel didn't finish. Try again, or send us the video."
+        print("reel failed:", e, traceback.format_exc()[-2000:], flush=True)
+        update("jobs", jid, status="failed", finished_at="now()", error=msg)
+        update("projects", pid, status="failed")
+
+
 def handle(job):
     busy = [j for j in select("jobs", project_id=job["project_id"], status="running") if j["id"] != job["id"]]
     if job["kind"] == "delete":                       # delete the whole project (rows cascade, this job included)
@@ -348,6 +401,11 @@ def handle(job):
         return
     if job["kind"] == "excerpt":                      # export one part of the finished episode as its own video
         export_excerpt(job); return
+    if job["kind"] == "reel":                         # Reels Studio: one phone video -> branded reel
+        if busy:
+            update("jobs", job["id"], status="failed", finished_at="now()", error="Skipped: this reel is already rendering.")
+            return
+        reel_job(job); return
     if busy and job["kind"] not in ("inspect", "audio_check"):      # same episode already being edited on another machine
         update("jobs", job["id"], status="failed", finished_at="now()",
                error="Skipped: this episode is already being edited. Wait for that edit to finish.")

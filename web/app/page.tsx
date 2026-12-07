@@ -23,7 +23,7 @@ export default function Shows() {
     loadAccount().then(setAcct);
     (async () => {
       const [{ data: ps }, { data: js }, { data: dels }, { data: ks }, { data: trs }] = await Promise.all([
-        supabase.from("projects").select("*").order("created_at", { ascending: false }),
+        supabase.from("projects").select("*").neq("kind", "reel").order("created_at", { ascending: false }),
         supabase.from("jobs").select("id, project_id, kind, status, stage, progress, error, created_at, params").order("created_at", { ascending: false }).limit(300),
         supabase.from("deliverables").select("project_id, job_id, kind, title, storage_path, created_at").order("created_at", { ascending: false }),
         supabase.from("brand_kits").select("id, show_name").order("created_at"),

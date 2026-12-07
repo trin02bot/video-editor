@@ -36,6 +36,7 @@ app = modal.App("video-editor-studio")
 DEPS = [
     "numpy>=1.26", "scipy>=1.11", "scikit-learn>=1.3", "librosa>=0.10", "opencv-python-headless>=4.8",
     "mediapipe>=0.10.14", "faster-whisper>=1.0", "pillow>=10", "pyyaml>=6", "anthropic>=0.70", "httpx>=0.27", "gdown>=5.2",
+    "rembg>=2.0.50", "onnxruntime>=1.17",          # person matte for reel openings (text behind the speaker)
 ]
 
 # CUDA 12 + cuDNN 9 (what faster-whisper / CTranslate2 need on the GPU); Ubuntu 24.04 ships ffmpeg 6.
@@ -45,7 +46,7 @@ gpu_image = (
     .pip_install(*DEPS)
     .env({"STUDIO_CUDA": "1" if GPU else "0", "STUDIO_HWDEC": "1" if GPU else "0",   # NVDEC decode (falls back to CPU)
           "STUDIO_X264_PRESET": "fast",            # ~2x faster than medium; same CRF quality target
-          "STUDIO_MODELS": "/models", "STUDIO_DATA": "/data", "STUDIO_WORKER_NAME": "modal-gpu"})
+          "STUDIO_MODELS": "/models", "STUDIO_DATA": "/data", "U2NET_HOME": "/models/u2net", "STUDIO_WORKER_NAME": "modal-gpu"})
     # add_local_dir (not add_local_python_source) so the bundled fonts ship with the code
     .add_local_dir(HERE / "studio", "/root/studio")
 )

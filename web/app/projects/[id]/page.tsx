@@ -265,7 +265,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const status = episodeStatus(p, job, !!eDel);
   const lengthS = tl ? tl.keep.reduce((n, [a, b]) => n + b - a, 0) / tl.fps : null;
   const camColors: Record<string, string> = {};
-  const palette = ["#3B8BFF", "#34D399", "#C084FC", "#F472B6", "#22D3EE"];
+  const palette = ["#19E3A1", "#1F6FFF", "#C084FC", "#F472B6", "#22D3EE"];
   (tl?.shots ?? []).forEach(([c]) => { if (!camColors[c]) camColors[c] = c === "wide" ? "#5B6475" : palette[Object.keys(camColors).filter((k) => k !== "wide").length % palette.length]; });
   const totalFrames = (tl?.shots ?? []).reduce((n, [, f]) => n + f, 0);
   const lookName: Record<string, string> = { cinematic: "Cameras matched, cinematic grade", natural: "Cameras matched, natural color", punchy: "Cameras matched, punchy grade", none: "White balance matched" };
@@ -308,7 +308,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
         {eDel && (
           <div className="row" style={{ gap: 10 }}>
             <details className="dl-menu" style={{ position: "relative" }}>
-              <summary className="btn ghost" style={{ listStyle: "none" }}><Icon name="download" size={18} />Export</summary>
+              <summary className="btn dl" style={{ listStyle: "none" }}><Icon name="download" size={18} />Export</summary>
               <div className="menu" style={{ top: 52 }}>
                 {urls[`dl:${eDel.id}`] && <a href={urls[`dl:${eDel.id}`]}>Full episode (.mp4) <span className="dim mono" style={{ marginLeft: "auto", fontSize: 12 }}>{size(eDel.bytes)}</span></a>}
                 {zip && urls[`dl:${zip.id}`] && <a href={urls[`dl:${zip.id}`]}>All clips + viral clips (.zip)</a>}
@@ -641,7 +641,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
                     {cap ? <CopyButton text={cap} label="Copy caption" /> : <span />}
                     <span className="row" style={{ gap: 6 }}>
                       <button className="ghost" onClick={() => setPub({ d, clipTitle: clipTitle(d.title, i), caption: cap ?? clipTitle(d.title, i) })}>Publish</button>
-                      {urls[`dl:${d.id}`] && <a className="btn raised" href={urls[`dl:${d.id}`]} aria-label={`Download ${clipTitle(d.title, i)}`}><Icon name="download" size={18} /></a>}
+                      {urls[`dl:${d.id}`] && <a className="btn dl" href={urls[`dl:${d.id}`]} aria-label={`Download ${clipTitle(d.title, i)}`}><Icon name="download" size={18} /></a>}
                     </span>
                   </div>
                 </div>
@@ -666,7 +666,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
                     {m?.caption ? <CopyButton text={m.caption} label="Copy caption" /> : <span />}
                     <span className="row" style={{ gap: 6 }}>
                       <button className="ghost" onClick={() => setPub({ d, clipTitle: m?.hook ?? clipTitle(d.title.replace(/^Viral\d+_?/i, ""), i), caption: m?.caption ?? m?.hook ?? "" })}>Publish</button>
-                      {urls[`dl:${d.id}`] && <a className="btn raised" href={urls[`dl:${d.id}`]} aria-label={`Download viral clip ${i + 1}`}><Icon name="download" size={18} /></a>}
+                      {urls[`dl:${d.id}`] && <a className="btn dl" href={urls[`dl:${d.id}`]} aria-label={`Download viral clip ${i + 1}`}><Icon name="download" size={18} /></a>}
                     </span>
                   </div>
                 </div>
@@ -695,7 +695,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
                 <div key={d.id}>
                   {trailers.length > 1 && <div style={{ fontWeight: 600, marginBottom: 6 }}>{d.title.replace(/^.*?_Trailer_?/i, "").replace(/_/g, " · ") || "Trailer"}</div>}
                   {urls[d.id] ? <video className="thumb" style={{ aspectRatio: "16 / 9", borderRadius: 18 }} controls playsInline preload="metadata" src={`${urls[d.id]}#t=0.1`} /> : <div className="ph" style={{ aspectRatio: "16/9" }} />}
-                  <div className="row" style={{ marginTop: 12 }}>{urls[`dl:${d.id}`] && <a className="btn ghost" href={urls[`dl:${d.id}`]}><Icon name="download" size={16} />Download</a>}</div>
+                  <div className="row" style={{ marginTop: 12 }}>{urls[`dl:${d.id}`] && <a className="btn dl" href={urls[`dl:${d.id}`]}><Icon name="download" size={16} />Download</a>}</div>
                 </div>
               ))}
             </div>
@@ -711,7 +711,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
               {thumbs.map((d) => (
                 <div key={d.id}>
                   {urls[d.id] ? <img src={urls[d.id]} alt={d.title.replace(/_/g, " ")} /> : <div className="ph" style={{ aspectRatio: "16/9" }} />}
-                  {urls[`dl:${d.id}`] && <a className="btn ghost" style={{ marginTop: 8 }} href={urls[`dl:${d.id}`]}><Icon name="download" size={16} />Download</a>}
+                  {urls[`dl:${d.id}`] && <a className="btn dl" style={{ marginTop: 8 }} href={urls[`dl:${d.id}`]}><Icon name="download" size={16} />Download</a>}
                 </div>
               ))}
             </div>

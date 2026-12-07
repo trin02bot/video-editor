@@ -199,7 +199,7 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
   const patchTag = (i: number, patch: Partial<Tag>) => { setTouched((s) => new Set(s).add(i)); onTags(tags.map((g, j) => (j === i ? { ...g, ...patch } : g))); };
 
   // camera colors under the video track
-  const camColor: Record<string, string> = {}; const pal = ["#2E5FA8", "#2A8F6E", "#7A55B0", "#A8467A", "#2690A3"];
+  const camColor: Record<string, string> = {}; const pal = ["#12A877", "#1F55C2", "#7A55B0", "#A8467A", "#2690A3"];
   shots.forEach(([c]) => { if (!camColor[c]) camColor[c] = c === "wide" ? "#3D4555" : pal[Object.keys(camColor).filter((k) => k !== "wide").length % pal.length]; });
   const shotBlocks = useMemo(() => { let acc = 0; return shots.map(([c, f]) => { const a = acc / fps; acc += f; return { c, a, b: acc / fps }; }); }, [shots, fps]);
 

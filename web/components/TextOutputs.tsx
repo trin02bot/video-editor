@@ -45,7 +45,7 @@ export function TranscriptView({ text, download }: { text: string; download?: st
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           <input aria-label="Search the transcript" placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 160 }} />
           <CopyButton text={text} />
-          {download && <a className="btn ghost" href={download}><Icon name="download" size={16} />Download</a>}
+          {download && <a className="btn dl" href={download}><Icon name="download" size={16} />Download</a>}
         </div>
       </div>
       {head.length > 0 && <div className="dim" style={{ fontSize: 13, marginTop: 6 }}>{head.join(" · ")}</div>}
@@ -74,7 +74,7 @@ export function CaptionsView({ text, download }: { text: string; download?: stri
         <strong>Captions <span className="dim" style={{ fontWeight: 400, fontSize: 13 }}>· {cues.length} lines, upload to YouTube as .srt</span></strong>
         <div className="row" style={{ gap: 8 }}>
           <CopyButton text={text} label="Copy .srt" />
-          {download && <a className="btn ghost" href={download}><Icon name="download" size={16} />Download .srt</a>}
+          {download && <a className="btn dl" href={download}><Icon name="download" size={16} />Download .srt</a>}
         </div>
       </div>
       <div style={box}>

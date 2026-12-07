@@ -186,7 +186,7 @@ export default function EditPage({ params }: { params: { id: string } }) {
             <button disabled={!canRender} onClick={apply} title={!canRender ? (working ? "Wait for the current edit to finish" : gone ? "The raw footage was deleted" : "") : undefined}>
               <Icon name="spark" size={18} />Export · render {changes} change{changes === 1 ? "" : "s"}
             </button>
-          </>) : exportUrl ? <a className="btn" href={exportUrl}><Icon name="download" size={18} />Export</a> : null}
+          </>) : exportUrl ? <a className="btn dl primary" href={exportUrl}><Icon name="download" size={18} />Export</a> : null}
         </div>
       </div>
       {changes > 0 && !working && <p className="dim" style={{ fontSize: 13, margin: "8px 0 0", textAlign: "right" }}>Rendering only redoes what changed. The new version replaces the old one when it’s done.</p>}
@@ -224,7 +224,7 @@ export default function EditPage({ params }: { params: { id: string } }) {
           {parts.map((d) => (
             <div key={d.id} className="row" style={{ justifyContent: "space-between", padding: "8px 0", borderTop: "1px solid var(--line)" }}>
               <span>{d.title.replace(/_/g, " ")} <span className="dim mono" style={{ fontSize: 12 }}>{d.bytes ? `${(d.bytes / 1e6).toFixed(0)} MB` : ""}</span></span>
-              {d.url && <a className="btn ghost" href={d.url}><Icon name="download" size={16} />Download</a>}
+              {d.url && <a className="btn dl" href={d.url}><Icon name="download" size={16} />Download</a>}
             </div>
           ))}
         </div>

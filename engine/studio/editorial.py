@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw, ImageFilter
 from . import reel_templates as rt
 
 W, H = 1080, 1920
-CARD = (70, 760, 1010, 1820)
+CARD = (24, 700, 1056, 1896)
 FULL = (0, 0, W, H)
 STOP = set("a an the and or but so to of in on at for with is are was were be been it its i you we they he she my your our their "
            "this that these those just like really very can will would should could do does did have has had not me us them him her "
@@ -91,22 +91,30 @@ def phrases(vis: list[dict], plan: list[dict] | None = None) -> list[list[dict]]
 # ------------------------------------------------------------------ rendering
 class Editorial:
     def __init__(self, P: rt.Palette, vis: list[dict], total: float, variant: str = "serif", plan: list[dict] | None = None,
-                 show_text: bool = True, focus: tuple[int, int] = (540, 650)):
+                 show_text: bool = True, focus: tuple[int, int] = (540, 650), track: list[tuple[float, float, float, float]] | None = None):
         self.P, self.total, self.variant, self.show_text, self.focus = P, total, variant, show_text, focus
+        self.track = track or []          # (start, end, face_x, face_y) on the cut's clock, in output pixels
         self.ph = phrases(vis, plan)
         for i, p in enumerate(self.ph):
             nxt = self.ph[i + 1][0]["s"] if i + 1 < len(self.ph) else total + 1
             for w in p:
                 w["until"] = nxt
-        pattern = ["card", "card", "full", "full", "card", "card", "full", "card", "card", "full", "full", "card"]
+        pattern = ["full", "full", "card", "card", "card", "full", "card", "card", "card", "full", "full", "card", "card"]
         self.scene = [pattern[i % len(pattern)] for i in range(len(self.ph))]
         self.paper = P.paper
         self.ink = P.ink if contrast(P.ink, P.paper) >= 4.5 else (20, 20, 22)
-        self.hero_paper = readable_on(P.p, P.paper)
+        # soft, premium tones (like hand-made editorial edits): the brand color melted toward the paper
+        mix = lambda a, b, k: tuple(int(x + (y - x) * k) for x, y in zip(a, b))
+        gray = lambda c, k: mix(c, (sum(c) // 3,) * 3, k)
+        tone = gray(mix(P.p, P.ink, 0.18), 0.35)
+        self.hero_paper = tone if variant == "serif" else readable_on(P.p, P.paper)
+        while contrast(self.hero_paper, P.paper) < 2.2:
+            self.hero_paper = mix(self.hero_paper, P.ink, 0.12)
         self.hero_video = P.paper if variant == "serif" else (255, 255, 255)
+        self.shape = gray(mix(P.s, P.ink, 0.25), 0.4)
         self.serif = rt.T / "instrument-serif-latin-400-normal.woff"
         self.bold = rt.FONT_FILES[P.head_font] if P.head_font in ("sora8", "sora7", "archivo", "inter_black") else rt.FONT_FILES["sora7"]
-        self.sans = rt.FONTS / "Inter-Medium.otf"
+        self.sans = rt.FONTS / "Inter-Regular.otf"
         self._fonts: dict = {}
         self._layout: dict = {}
 
@@ -124,13 +132,22 @@ class Editorial:
                 return i, (t - p[0]["s"]) if i else t + 1
         return len(self.ph) - 1, 9.0
 
-    def cover(self, fr, w, h):
+    def focus_at(self, t):
+        for a, b, x, y in self.track:
+            if a <= t < b:
+                return x, y
+        return self.focus
+
+    def cover(self, fr, w, h, t=0.0):
         aw, ah = fr.size
+        fx, fy = self.focus_at(t)
         if w / h > aw / ah:
             cw, ch = aw, aw * h / w
         else:
             cw, ch = ah * w / h, ah
-        x0 = min(max(self.focus[0] - cw / 2, 0), aw - cw); y0 = min(max(self.focus[1] - ch * 0.42, 0), ah - ch)
+        if w < aw * 0.99:                                 # inside the card: come in a little closer on the face
+            cw, ch = cw / 1.18, ch / 1.18
+        x0 = min(max(fx - cw / 2, 0), aw - cw); y0 = min(max(fy - ch * 0.24, 0), ah - ch)
         return fr.crop((int(x0), int(y0), int(x0 + cw), int(y0 + ch))).resize((max(1, int(w)), max(1, int(h))), Image.BILINEAR)
 
     @staticmethod
@@ -141,110 +158,98 @@ class Editorial:
             pts.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
         d.polygon(pts, fill=col)
 
-    def _hero_layout(self, i, maxw):
-        if (i, maxw) in self._layout:
-            return self._layout[(i, maxw)]
+    def _hero_layout(self, i):
+        """Payoff words sized to fill the frame width (one line, or two when that's much bigger)."""
+        if i in self._layout:
+            return self._layout[i]
         hero = [w for w in self.ph[i] if w["hero"]]
-        serif = self.variant == "serif"
-        words = [re.sub(r"[.,;:!?]+$", "", w["w"]) for w in hero]
-        words = [x.lower() if serif else x.lower() for x in words]
-        size = 210 if serif else 150
-        path = self.serif if serif else self.bold
-        while size > 70:
-            f = self.font(path, size); lines, cur = [], []
-            for k, wd in enumerate(words):
-                trial = " ".join([x for _, x in cur] + [wd])
-                if cur and f.getlength(trial) > maxw:
-                    lines.append(cur); cur = []
-                cur.append((k, wd))
-            if cur:
-                lines.append(cur)
-            if len(lines) <= 2 and all(f.getlength(" ".join(x for _, x in ln)) <= maxw for ln in lines):
-                break
-            size -= 10
-        self._layout[(i, maxw)] = (f, lines, hero)
-        return self._layout[(i, maxw)]
+        words = [re.sub(r"[.,;:!?]+$", "", w["w"]).lower() for w in hero]
+        path = self.serif if self.variant == "serif" else self.bold
+        target, top = 1040, (330 if self.variant == "serif" else 220)
+        ref = self.font(path, 100)
+        width = lambda ws: ref.getlength(" ".join(ws))
+        one = min(top, int(100 * target / max(1, width(words))))
+        best = (one, [list(enumerate(words))])
+        if len(words) > 1:
+            for cut in range(1, len(words)):
+                a, b = words[:cut], words[cut:]
+                sz = min(top, int(100 * target / max(width(a), width(b))))
+                if sz > best[0] * 1.3 and one < 190:
+                    best = (sz, [list(enumerate(words))[:cut], list(enumerate(words))[cut:]])
+        size = max(110, best[0])
+        self._layout[i] = (self.font(path, size), best[1], hero)
+        return self._layout[i]
 
-    def text(self, img: Image.Image, t: float, i: int, on_paper: bool, area):
-        x0, y0, x1, y1 = area; maxw = x1 - x0
-        d = ImageDraw.Draw(img)
+    def text(self, img: Image.Image, t: float, i: int, on_paper: bool, bottom: int | None = None, top: int | None = None):
+        f, lines, hero = self._hero_layout(i)
         lead = [w for w in self.ph[i] if not w["hero"]]
-        lf = self.font(self.sans, 46)
-        f, lines, hero = self._hero_layout(i, maxw)
-        lh = int(f.size * (0.92 if self.variant == "serif" else 1.02))
-        nl = 0
-        if lead:
-            x = 0; nl = 1
-            for w in lead:
-                wl = lf.getlength(w["w"].lower() + " ")
-                if x + wl > maxw - 8:
-                    nl += 1; x = 0
-                x += wl
-        block_h = 56 * nl + lh * (len(lines) - 1) + int(f.size * 1.18)
-        y = y1 - block_h if on_paper else y0
+        serif = self.variant == "serif"
+        lh = int(f.size * (0.8 if serif else 0.95))
+        asc = int(f.size * 0.22)                                  # space above the glyphs inside the line box
+        hero_h = lh * (len(lines) - 1) + int(f.size * 1.02)
+        lf = self.font(self.sans, 38)
+        lead_h = 70 if lead else 0
+        y = (bottom - hero_h - lead_h) if bottom is not None else top
+        # where the payoff lines sit (second line nudged right, like a hand-set layout)
+        pos = []
+        for n, ln in enumerate(lines):
+            text = " ".join(wd for _, wd in ln); lw = f.getlength(text)
+            x = (W - lw) / 2 + (60 if n == 1 and len(lines) == 2 else 0) - (30 if n == 0 and len(lines) == 2 else 0)
+            pos.append((x, y + lead_h + n * lh - asc))
+        first_hero = hero[0]["s"] if hero else 9e9
+        settle = ease((t - first_hero) / 0.35)                     # lead cascade settles into a line when the payoff lands
+        # lead-in: tiny, word by word, cascading down a step at a time
+        layer = Image.new("RGBA", (W, H), (0, 0, 0, 0)); d = ImageDraw.Draw(layer)
         lead_col = self.ink if on_paper else (255, 255, 255)
-        hero_col = self.hero_paper if on_paper else self.hero_video
-        x = x0 + 8; ly = y
+        x = max(60, min(pos[0][0] + 40, W - 60 - sum(lf.getlength(re.sub(r"[.,;:!?]+$", "", w["w"]).lower() + " ") for w in lead)))
+        base_y = y + 6
         for k, w in enumerate(lead):
             ww = re.sub(r"[.,;:!?]+$", "", w["w"]).lower(); wl = lf.getlength(ww + " ")
-            if x + wl > x1:
-                x = x0 + 8; ly += 56
-            a = ease((t - w["s"]) / 0.18)
+            a = ease((t - w["s"]) / 0.2)
             if a > 0:
-                dy = int((1 - a) * 18) + (6 if k % 3 == 1 else 0)
-                if on_paper:
-                    col = tuple(int(lead_col[c] * a + self.paper[c] * (1 - a)) for c in range(3))
-                else:
-                    col = lead_col; d.text((x + 2, ly + dy + 2), ww, font=lf, fill=(0, 0, 0))
-                d.text((x, ly + dy), ww, font=lf, fill=col)
+                step = [0, -6, 8, 18, 28, 36, 44][min(k, 6)] if k else 0
+                dy = int(step * (1 - settle)) + int((1 - a) * 14)
+                d.text((x, base_y + dy), ww, font=lf, fill=lead_col + (int(255 * a),))
             x += wl
-        yy = (ly + 56) if lead else y
-        for ln in lines:
-            text = " ".join(wd for _, wd in ln); lw = f.getlength(text); xx = x0 + (maxw - lw) / 2
-            layer = Image.new("RGBA", (W, int(f.size * 1.5)), (0, 0, 0, 0)); ld = ImageDraw.Draw(layer); drawn = False
+            if x > W - 80:
+                x = 80; base_y += 46
+        # payoff words: fade up as each is spoken
+        hero_col = self.hero_paper if on_paper else self.hero_video
+        for (lx, ly), ln in zip(pos, lines):
+            xx = lx
             for k, wd in ln:
                 w = hero[min(k, len(hero) - 1)]
-                a = ease((t - w["s"]) / 0.25)
+                a = ease((t - w["s"]) / 0.3)
                 if a > 0:
-                    dy = int((1 - a) * 40) + int(f.size * 0.1)
-                    if not on_paper:
-                        ld.text((xx + 3, dy + 4), wd, font=f, fill=(0, 0, 0, int(90 * a)))
-                    ld.text((xx, dy), wd, font=f, fill=hero_col + (int(255 * a),)); drawn = True
+                    d.text((xx, ly + int((1 - a) * 34)), wd, font=f, fill=hero_col + (int(255 * a),))
                 xx += f.getlength(wd + " ")
-            if drawn:
-                img.alpha_composite(layer, (0, int(yy - f.size * 0.1)))
-            yy += lh
+        if not on_paper:                                           # soft shadow so cream text reads on any footage
+            sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            sh.putalpha(layer.getchannel("A").point(lambda v: int(v * 0.45)).filter(ImageFilter.GaussianBlur(10)))
+            img.alpha_composite(sh)
+        img.alpha_composite(layer)
 
     def frame(self, fr: Image.Image, t: float) -> Image.Image:
         i, since = self.at(t)
         sc = self.scene[i]; prev = self.scene[i - 1] if i else sc
-        k = ease(since / 0.38) if prev != sc else 1.0
+        k = ease(since / 0.45) if prev != sc else 1.0
         a, b = (CARD if prev == "card" else FULL), (CARD if sc == "card" else FULL)
         x0, y0, x1, y1 = [int(u + (v - u) * k) for u, v in zip(a, b)]
-        rad = int(46 * (1 - k) * (prev == "card") + 46 * k * (sc == "card"))
+        rad = int(60 * ((1 - k) * (prev == "card") + k * (sc == "card")))
         img = Image.new("RGBA", (W, H), self.paper + (255,))
         w, h = x1 - x0, y1 - y0
-        vid = self.cover(fr, w, h).convert("RGBA")
+        vid = self.cover(fr, w, h, t).convert("RGBA")
         m = Image.new("L", (w, h), 0); ImageDraw.Draw(m).rounded_rectangle((0, 0, w - 1, h - 1), max(0, rad), fill=255)
-        if rad > 1:
-            sh = Image.new("RGBA", (w + 120, h + 120), (0, 0, 0, 0))
-            ImageDraw.Draw(sh).rounded_rectangle((60, 70, w + 60, h + 70), rad, fill=self.ink + (60,))
-            img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(22)), (x0 - 50, y0 - 50))
         img.paste(vid, (x0, y0), m)
         d = ImageDraw.Draw(img)
         if sc == "card":
-            s = ease((since - 0.15) / 0.4)
-            if s > 0:
-                self.sparkle(d, x1 - 30, y0 + 10, 70 * s, self.P.p)
-                d.pieslice((x0 - 120, y1 - 150, x0 + 120, y1 + 90), 270, 360, fill=self.P.s)
-                self.sparkle(d, 120, 160, 26 * s, self.P.s)
+            s = ease((since - 0.2) / 0.5)
+            if s > 0:                                              # soft brand shapes on the card's corners
+                self.sparkle(d, 120, 150, 22 * s, self.shape)
+                self.sparkle(d, x1 - 46, y0 + 34, 92 * s, self.shape)
+                self.sparkle(d, x0 + 10, y1 - 10, 270 * s, self.shape)
             if self.show_text:
-                self.text(img, t, i, True, (70, 200, 1010, 700))
-        else:
-            if self.show_text:
-                sh = Image.new("RGBA", (W, 760), (0, 0, 0, 0)); sd = ImageDraw.Draw(sh)
-                for yy in range(0, 760, 4):
-                    sd.rectangle((0, yy, W, yy + 4), fill=(0, 0, 0, int(130 * k * (1 - yy / 760) ** 1.5)))
-                img.alpha_composite(sh)
-                self.text(img, t, i, False, (70, 170, 1010, 680))
+                self.text(img, t, i, True, bottom=CARD[1] + 18)
+        elif self.show_text:
+            self.text(img, t, i, False, top=210)
         return img.convert("RGB")

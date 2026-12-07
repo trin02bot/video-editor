@@ -422,7 +422,19 @@ def run(src: str, work: Path, out_dir: Path, name: str, reel: dict, kit: dict, m
         if m is None:
             continue
         vis.append({"w": w["w"], "s": s if s is not None else m, "e": e if e is not None else m + 0.15})
-    sub = ass(vis, P, reel.get("caption_style") or "pop", S["emphasis"], open_s if template == "notebook" else 0.0, total, work / "captions.ass")
+    style = reel.get("caption_style") or "editorial"
+    ed = None
+    if style in ("editorial", "editorial_bold"):            # designed edit: kinetic two-size type + changing layouts
+        from . import editorial, llm
+        plan = None
+        if S["captions"] and vis:
+            try:
+                plan = llm.reel_phrases(llm_model, [w["w"] for w in vis])
+            except Exception as e:
+                log(f"phrases: heuristic ({e})")
+        ed = editorial.Editorial(P, vis, total, "bold" if style == "editorial_bold" else "serif", plan, show_text=S["captions"])
+        open_s = 0.0                                        # the design itself is the opening
+    sub = ass(vis, P, style if style in ("pop", "clean") else "pop", S["emphasis"], open_s if template == "notebook" else 0.0, total, work / "captions.ass")
     srt_f = srt(vis, out_dir / f"{name}_Captions.srt")
 
     # 3) opening + captions + end card, one encode
@@ -450,7 +462,7 @@ def run(src: str, work: Path, out_dir: Path, name: str, reel: dict, kit: dict, m
     video = work / "video.mp4"
     dec = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(base), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
     enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-                            "-vf", f"subtitles={sub}:fontsdir={rt.FONTS},format=yuv420p" if S["captions"] else "format=yuv420p",
+                            "-vf", f"subtitles={sub}:fontsdir={rt.FONTS},format=yuv420p" if S["captions"] and ed is None else "format=yuv420p",
                             "-c:v", "libx264", "-preset", PRESET, "-crf", "19", "-maxrate", "10M", "-bufsize", "20M", "-pix_fmt", "yuv420p",
                             "-movflags", "+faststart", str(video)], stdin=subprocess.PIPE)
     n, fi, cover = W * H * 3, 0, None
@@ -459,7 +471,12 @@ def run(src: str, work: Path, out_dir: Path, name: str, reel: dict, kit: dict, m
         if len(b) < n:
             break
         t = fi / FPS
-        if t < open_s:
+        if ed is not None:
+            styled = ed.frame(Image.frombuffer("RGB", (W, H), b, "raw", "RGB", 0, 1), t)
+            if cover is None and t >= 1.5:
+                cover = styled.copy()
+            b = styled.tobytes()
+        elif t < open_s:
             fr = Image.frombuffer("RGB", (W, H), b, "raw", "RGB", 0, 1)
             styled = rt.render_frame(template, fr, t, open_s, text, P, lambda fr=fr, fi=fi: matte_for(fr, fi))
             if cover is None and t >= min(1.2, open_s / 2):

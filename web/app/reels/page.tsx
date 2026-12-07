@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/useAuth";
 import Icon from "@/components/Icon";
-import { TEMPLATES, createReel, type Reel, type TemplateId } from "@/lib/reels";
+import { STYLES, TEMPLATES, createReel, type CaptionStyle, type Reel, type TemplateId } from "@/lib/reels";
 import type { Job } from "@/lib/types";
 
 type Kit = { id: string; show_name: string; accent: string };
@@ -17,6 +17,7 @@ export default function Reels() {
   const [kits, setKits] = useState<Kit[]>([]);
   const [kit, setKit] = useState<string>("");
   const [tpl, setTpl] = useState<TemplateId>("headline");
+  const [style, setStyle] = useState<CaptionStyle>("editorial");
   const [rows, setRows] = useState<Row[] | null>(null);
   const [ups, setUps] = useState<Up[]>([]);
   const [drag, setDrag] = useState(false);
@@ -63,7 +64,7 @@ export default function Reels() {
     setUps((u) => [...u, ...vids.map((f) => ({ name: f.name, pct: 0 }))]);
     await Promise.all(vids.map(async (f, i) => {
       try {
-        const id = await createReel(org, uid, f, kit || null, tpl, (pct) => setUps((u) => u.map((x, k) => (k === start + i ? { ...x, pct } : x))));
+        const id = await createReel(org, uid, f, kit || null, style, tpl, (pct) => setUps((u) => u.map((x, k) => (k === start + i ? { ...x, pct } : x))));
         setUps((u) => u.map((x, k) => (k === start + i ? { ...x, pct: 100, id } : x)));
       } catch (e) {
         const m = e instanceof Error ? e.message : String(e);
@@ -98,11 +99,19 @@ export default function Reels() {
             </select>
           </div>
           <div style={{ flex: "1 1 220px" }}>
-            <label htmlFor="rt">Opening template</label>
-            <select id="rt" value={tpl} onChange={(e) => setTpl(e.target.value as TemplateId)}>
-              {TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.name}: {t.blurb}</option>)}
+            <label htmlFor="rs">Style</label>
+            <select id="rs" value={style} onChange={(e) => setStyle(e.target.value as CaptionStyle)}>
+              {STYLES.map((t) => <option key={t.id} value={t.id}>{t.name}: {t.blurb}</option>)}
             </select>
           </div>
+          {!style.startsWith("editorial") && (
+            <div style={{ flex: "1 1 220px" }}>
+              <label htmlFor="rt">Opening template</label>
+              <select id="rt" value={tpl} onChange={(e) => setTpl(e.target.value as TemplateId)}>
+                {TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.name}: {t.blurb}</option>)}
+              </select>
+            </div>
+          )}
         </div>
         <button type="button" className={`reel-drop${drag ? " on" : ""}`} onClick={() => input.current?.click()}
           onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
@@ -136,7 +145,7 @@ export default function Reels() {
                 <span className={`pill-status ${st.cls}`}>{st.label}</span>
               </div>
               <strong>{r.name}</strong>
-              <span className="dim mono-s">{TEMPLATES.find((t) => t.id === (r.reel?.template ?? "headline"))?.name} · {new Date(r.created_at).toLocaleDateString()}</span>
+              <span className="dim mono-s">{(STYLES.find((t) => t.id === (r.reel?.caption_style ?? "editorial"))?.name ?? "").toUpperCase()} · {new Date(r.created_at).toLocaleDateString()}</span>
             </a>
           );
         })}

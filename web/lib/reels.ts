@@ -43,8 +43,17 @@ export const SETTINGS = [
 
 export type Line = { s: number; e: number; text: string; check?: string[] };
 export type Opening = Partial<Record<"kicker" | "line1" | "line2" | "big_word" | "sub", string>>;
+export type CaptionStyle = "editorial" | "editorial_bold" | "pop" | "clean";
+/** Reel looks. Editorial (the default) designs the whole reel: two-size kinetic type and changing layouts. */
+export const STYLES: { id: CaptionStyle; name: string; blurb: string }[] = [
+  { id: "editorial", name: "Editorial", blurb: "Small lead-in words, big serif payoff, card and full-screen layouts" },
+  { id: "editorial_bold", name: "Editorial bold", blurb: "Same design with a bold sans payoff" },
+  { id: "pop", name: "Bold pop", blurb: "Word-by-word captions plus a template opening" },
+  { id: "clean", name: "Clean", blurb: "Two-line captions plus a template opening" },
+];
+export const isEditorial = (r: { caption_style?: string }) => !r.caption_style || r.caption_style.startsWith("editorial");
 export type Reel = {
-  template?: TemplateId; opening?: Opening; opening_seconds?: number; caption_style?: "pop" | "clean";
+  template?: TemplateId; opening?: Opening; opening_seconds?: number; caption_style?: CaptionStyle;
   settings?: Record<string, boolean>; captions?: Line[] | null;
   auto?: { lines?: Line[]; opening?: Opening; post_caption?: string; seconds?: number; cut_seconds?: number };
   rendered?: string;   // snapshot of the choices last sent to render (to show "changes not rendered yet")
@@ -54,17 +63,17 @@ export const setting = (r: Reel, id: string) => r.settings?.[id] ?? SETTINGS.fin
 
 /** The part of a reel that changes the video (what a render is made from). */
 export function choices(r: Reel): string {
-  return JSON.stringify({ t: r.template ?? "headline", o: r.opening ?? {}, os: r.opening_seconds ?? 4, cs: r.caption_style ?? "pop",
+  return JSON.stringify({ t: r.template ?? "headline", o: r.opening ?? {}, os: r.opening_seconds ?? 4, cs: r.caption_style ?? "editorial",
     s: r.settings ?? {}, c: r.captions ?? null });
 }
 
 const safe = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, "_").slice(-80);
 
 /** One phone video -> a reel project, uploaded and queued for its first edit. */
-export async function createReel(org: string, uid: string, file: File, kitId: string | null, template: TemplateId,
+export async function createReel(org: string, uid: string, file: File, kitId: string | null, style: CaptionStyle, template: TemplateId,
   onProgress: (pct: number) => void): Promise<string> {
   const name = file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim() || "Reel";
-  const reel: Reel = { template };
+  const reel: Reel = { caption_style: style, template };
   const { data: p, error } = await supabase.from("projects").insert({
     org_id: org, brand_kit_id: kitId, name, kind: "reel", reel, status: "uploading", created_by: uid, outputs: {},
   }).select().single();

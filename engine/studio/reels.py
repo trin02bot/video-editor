@@ -350,6 +350,9 @@ def srt(vis: list[dict], path: Path) -> Path:
 def auto_opening(words: list[dict], show: str, llm_model: str) -> dict:
     """Suggested wording for the opening (the client can change all of it). Claude when available, else the first line."""
     text = " ".join(w["w"] for w in words if not is_filler(w["w"]))
+    if len(text.split()) < 8:                          # silent or nearly silent video: nothing to write from
+        return {"kicker": show if show and len(show) <= 18 else "Watch this", "line1": "Watch", "line2": "this",
+                "big_word": "Watch", "sub": "", "post_caption": ""}
     from . import llm
     r = llm.reel_opening(llm_model, text[:6000], show)
     if r:

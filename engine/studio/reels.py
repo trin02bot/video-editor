@@ -432,7 +432,11 @@ def run(src: str, work: Path, out_dir: Path, name: str, reel: dict, kit: dict, m
                 plan = llm.reel_phrases(llm_model, [w["w"] for w in vis])
             except Exception as e:
                 log(f"phrases: heuristic ({e})")
-        ed = editorial.Editorial(P, vis, total, "bold" if style == "editorial_bold" else "serif", plan, show_text=S["captions"])
+        track, acc = [], 0.0                                 # where the face is in the cut, piece by piece (for the card framing)
+        for a, b, z in pieces:
+            cw, chh, cx0, cy0 = crop_for(info, fc, a, b, z); fx, fy, fh = subject(fc, a, b)
+            track.append((acc, acc + b - a, (fx * info["w"] - cx0) / cw * W, (fy * info["h"] - cy0) / chh * H)); acc += b - a
+        ed = editorial.Editorial(P, vis, total, "bold" if style == "editorial_bold" else "serif", plan, show_text=S["captions"], track=track)
         open_s = 0.0                                        # the design itself is the opening
     sub = ass(vis, P, style if style in ("pop", "clean") else "pop", S["emphasis"], open_s if template == "notebook" else 0.0, total, work / "captions.ass")
     srt_f = srt(vis, out_dir / f"{name}_Captions.srt")

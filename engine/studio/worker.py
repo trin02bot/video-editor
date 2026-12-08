@@ -468,6 +468,20 @@ def handle(job):
                 f = Path(img); dest = f"{select('projects', id=job['project_id'])[0]['org_id']}/{job['project_id']}/{job['id']}/{f.name}"
                 upload("deliverables", dest, f, "image/jpeg")
                 insert("deliverables", project_id=job["project_id"], job_id=job["id"], kind="inspect", title=f.stem, storage_path=dest)
+            try:                                      # the color-look picker shows each look on this show's own footage
+                from . import luts, media
+                src = proj.master.files[0]; d = media.probe(src)["duration"]
+                still = proj.work_dir / "look_still.png"
+                media.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{d * 0.4:.1f}", "-i", str(src), "-frames:v", "1",
+                           "-vf", "scale=1280:-2,format=rgb24", str(still)])
+                org = select("projects", id=job["project_id"])[0]["org_id"]
+                for f in luts.previews(still, proj.work_dir / "looks"):
+                    dest = f"{org}/{job['project_id']}/{job['id']}/{f.name}"
+                    upload("deliverables", dest, f, "image/jpeg")
+                    insert("deliverables", project_id=job["project_id"], job_id=job["id"], kind="look_preview",
+                           title=f.stem.removeprefix("look_"), storage_path=dest)
+            except Exception as e:
+                print("look previews skipped:", e, flush=True)
             outputs = {}
         else:
             if job["kind"] == "redo":

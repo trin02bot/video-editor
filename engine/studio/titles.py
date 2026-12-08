@@ -48,14 +48,14 @@ def tag_png(name: str, sub: str, st: dict, out: Path, scale: float = 1.0) -> Pat
     sub = sub.strip()
     px, bar = int(18 * scale), int(5 * scale)
     tw = int(max(fn.getlength(name), fs.getlength(sub.upper()) + len(sub) * 0.6 * scale if sub else 0))
-    W = tw + 2 * px + bar; H = int((52 + (24 if sub else 0) + 8) * scale)
+    W = tw + 2 * px + bar; H = int((52 + (30 if sub else 0) + 8) * scale)
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
     d.rounded_rectangle([0, 0, W - 1, H - 1], radius=int(6 * scale),
                         fill=_rgb(st["box"], (12, 12, 14)) + (int(255 * float(st["box_opacity"])),))
     d.rectangle([0, 0, bar - 1, H - 1], fill=_rgb(st["accent"], (47, 139, 255)) + (255,))
     d.text((px + bar, int(9 * scale)), name, font=fn, fill=_rgb(st["name_color"]) + (255,))
     if sub:
-        d.text((px + bar, int(54 * scale)), sub.upper(), font=fs, fill=_rgb(st["sub_color"], (47, 139, 255)) + (255,))
+        d.text((px + bar, int(59 * scale)), sub.upper(), font=fs, fill=_rgb(st["sub_color"], (47, 139, 255)) + (255,))
     im.save(out)
     return out
 

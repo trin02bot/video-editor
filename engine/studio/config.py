@@ -90,7 +90,8 @@ class AudioRules:
 @dataclass
 class Outputs:
     full_episode: bool = True
-    look: str = "cinematic"                # color grade: none | natural (correction only) | cinematic | punchy
+    look: str = "cinematic"                # color: original (untouched) | natural (cameras matched) | a look in luts.LOOKS
+    look_strength: float = 1.0             # how strongly the look is applied, 0..1
     resolution: int = 1080                 # full episode + parts: 1080 or 2160 (4K, only when every camera shot 4K)
     parts_max_seconds: float = 300.0       # 0 disables; parts cut on camera changes, PCM audio, sample exact
     trailer: bool = True

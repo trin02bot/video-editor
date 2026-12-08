@@ -56,7 +56,7 @@ def invalidate(proj: Project, stage: str) -> None:
 def _settings_changed(proj: Project, log) -> None:
     """Drop caches whose inputs changed since the last run (output size changes every crop; mic mode the audio)."""
     f = proj.work_dir / "settings.json"
-    now = {"size": list(proj.out_size), "mix": proj.audio.mix, "look": proj.outputs.look,
+    now = {"size": list(proj.out_size), "mix": proj.audio.mix, "look": proj.outputs.look, "look_strength": round(float(proj.outputs.look_strength), 2),
            "tracks": [[t.id, t.person] for t in proj.audio_tracks], "main": proj.audio.main or "",
            "who": [[c.id, c.order, c.frontal] for c in proj.cameras], "audio_v": 3, "clean": 1}
     old = json.loads(f.read_text()) if f.exists() else now
@@ -67,8 +67,8 @@ def _settings_changed(proj: Project, log) -> None:
         log("settings: who-is-where changed, re-detecting speakers"); invalidate(proj, "speakers")
     elif old.get("size") != now["size"]:
         log(f"settings: output size {old.get('size')} -> {now['size']}, re-editing"); invalidate(proj, "edit")
-    elif old.get("look", now["look"]) != now["look"]:
-        log(f"settings: color look {old.get('look')} -> {now['look']}, re-rendering"); invalidate(proj, "episode"); invalidate(proj, "trailer")
+    elif old.get("look", now["look"]) != now["look"] or old.get("look_strength", now["look_strength"]) != now["look_strength"]:
+        log(f"settings: color look {old.get('look')} -> {now['look']} at {int(now['look_strength'] * 100)}%, re-rendering"); invalidate(proj, "episode"); invalidate(proj, "trailer")
     if f.exists() and old.get("clean") != now["clean"]:        # voice cleanup chain improved: redo the audio master
         log("settings: improved voice cleanup - redoing audio"); invalidate(proj, "audio")
     if old.get("mix") != now["mix"] or old.get("tracks", now["tracks"]) != now["tracks"] or old.get("main", "") != now["main"]:

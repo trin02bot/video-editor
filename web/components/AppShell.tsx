@@ -1,4 +1,5 @@
 "use client";
+import { here } from "@/lib/base";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { supabase } from "@/lib/supabase";
@@ -40,35 +41,35 @@ export default function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="shell with-rail">
       <aside className="rail" aria-label="Studio navigation">
-        <a href="/" aria-label={`${APP_NAME} home`} className="rail-logo"><Logo /></a>
-        <a className="btn rail-upload" href="/projects/new"><Icon name="upload" size={16} />Upload episode</a>
-        <a className="btn ghost rail-upload" href="/reels"><Icon name="film" size={16} />Upload reels</a>
+        <a href={here("/")} aria-label={`${APP_NAME} home`} className="rail-logo"><Logo /></a>
+        <a className="btn rail-upload" href={here("/projects/new")}><Icon name="upload" size={16} />Upload episode</a>
+        <a className="btn ghost rail-upload" href={here("/reels")}><Icon name="film" size={16} />Upload reels</a>
         <nav aria-label="Main" className="rail-nav">
           {nav.map((n) => <a key={n.label} href={n.href} className={n.on ? "active" : ""} aria-current={n.on ? "page" : undefined}>{n.label}</a>)}
         </nav>
         <div className="rail-foot">
           <div className="rail-who">{name || email}</div>
-          <a href="/account">Account &amp; plan</a>
-          <button className="quiet" onClick={async () => { await supabase.auth.signOut(); location.href = "/login"; }}><Icon name="logout" size={16} />Sign out</button>
+          <a href={here("/account")}>Account &amp; plan</a>
+          <button className="quiet" onClick={async () => { await supabase.auth.signOut(); location.href = here("/login"); }}><Icon name="logout" size={16} />Sign out</button>
           <Powered />
         </div>
       </aside>
       <header className="topnav">
         <div className="in">
-          <a href="/" aria-label={`${APP_NAME} home`}><Logo /></a>
+          <a href={here("/")} aria-label={`${APP_NAME} home`}><Logo /></a>
           <nav className="links" aria-label="Main">
             {nav.map((n) => <a key={n.label} href={n.href} className={n.on ? "active" : ""} aria-current={n.on ? "page" : undefined}>{n.label}</a>)}
           </nav>
           <span className="spacer" />
-          <a className="btn" href="/projects/new" aria-label="Upload episode"><Icon name="plus" size={18} /><span className="only-desktop" style={{ display: "inline" }}>Upload episode</span></a>
+          <a className="btn" href={here("/projects/new")} aria-label="Upload episode"><Icon name="plus" size={18} /><span className="only-desktop" style={{ display: "inline" }}>Upload episode</span></a>
           <div ref={box} style={{ position: "relative", marginLeft: 12 }}>
             <button className="avatar" aria-label="Account menu" aria-expanded={open} onClick={() => setOpen(!open)}>{initials}</button>
             {open && (
               <div className="menu" role="menu">
                 <div className="who">{name || email}</div>
                 {nav.map((n) => <a key={n.label} href={n.href} role="menuitem" className="only-phone">{n.label}</a>)}
-                <a href="/account" role="menuitem">Account &amp; plan</a>
-                <button role="menuitem" onClick={async () => { await supabase.auth.signOut(); location.href = "/login"; }}><Icon name="logout" size={16} />Sign out</button>
+                <a href={here("/account")} role="menuitem">Account &amp; plan</a>
+                <button role="menuitem" onClick={async () => { await supabase.auth.signOut(); location.href = here("/login"); }}><Icon name="logout" size={16} />Sign out</button>
               </div>
             )}
           </div>

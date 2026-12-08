@@ -1,4 +1,5 @@
 "use client";
+import { here } from "@/lib/base";
 import { useEffect, useState } from "react";
 import { APP_NAME } from "@/lib/brand";
 import { supabase } from "@/lib/supabase";
@@ -149,7 +150,7 @@ export default function NewProject() {
       await supabase.from("projects").update({ status: "ready" }).eq("id", proj.id);
       // first job: fetch any linked footage and detect faces so the people can be mapped to each camera
       await supabase.from("jobs").insert({ project_id: proj.id, kind: "inspect" });
-      location.href = `/projects/${proj.id}`;
+      location.href = here(`/projects/${proj.id}`);
     } catch (e: unknown) {
       setBusy(false);
       const m = e instanceof Error ? e.message : String(e);
@@ -281,7 +282,7 @@ export default function NewProject() {
           {(total || linked) && missing.length > 0 ? <><br /><span className="bad" style={{ fontSize: 13 }}>Still needed: {missing.join(", ")}.</span></> : null}
         </span>
         <div className="row">
-          {err && <span className="bad" role="alert">{err} {created && <a href={`/projects/${created}`}>Open the project</a>}</span>}
+          {err && <span className="bad" role="alert">{err} {created && <a href={here(`/projects/${created}`)}>Open the project</a>}</span>}
           {dupLink && <span className="bad" role="alert">The same link is pasted for two sources. Each camera and recording needs the link to its own file or folder.</span>}
           <button disabled={!ready || busy} onClick={create}><Icon name="upload" size={16} />{busy ? (total ? "Uploading… keep this tab open" : "Creating…") : "Create project"}</button>
         </div>

@@ -1,4 +1,5 @@
 "use client";
+import { here } from "@/lib/base";
 import { useEffect, useState } from "react";
 import { APP_NAME } from "@/lib/brand";
 import { supabase } from "@/lib/supabase";
@@ -68,7 +69,7 @@ export default function Shows() {
       <h1>Your shows</h1>
       <p className="muted" style={{ margin: "0 0 8px", fontSize: 17 }}>
         {!acct ? " " : lim == null ? `${used} episode${used === 1 ? "" : "s"} this month · ${acct.plan?.name ?? ""} plan`
-          : <>{used} of {lim} episodes used this month · resets {reset}{used >= lim && <> · <a href="/account">Upgrade</a></>}</>}
+          : <>{used} of {lim} episodes used this month · resets {reset}{used >= lim && <> · <a href={here("/account")}>Upgrade</a></>}</>}
       </p>
 
       {waiting.slice(0, 1).map((e) => (
@@ -81,7 +82,7 @@ export default function Shows() {
               <div className="muted">{kits.find((k) => k.id === e.p.brand_kit_id)?.show_name}{e.editedAt ? ` · edited ${ago(e.editedAt)}` : ""}</div>
             </div>
           </div>
-          <a className="btn" href={`/projects/${e.p.id}/review`}>Review episode</a>
+          <a className="btn" href={here(`/projects/${e.p.id}/review`)}>Review episode</a>
         </div>
       ))}
 
@@ -89,7 +90,7 @@ export default function Shows() {
         <div className="card" style={{ textAlign: "center", padding: 48, marginTop: 28 }}>
           <h2 style={{ marginTop: 0 }}>Upload your first episode</h2>
           <p className="muted">Add your camera files (or Drive / Dropbox links). {APP_NAME} syncs them, edits the episode and makes your trailer, clips and captions.</p>
-          <a className="btn" href="/projects/new"><Icon name="upload" />Upload episode</a>
+          <a className="btn" href={here("/projects/new")}><Icon name="upload" />Upload episode</a>
         </div>
       )}
       {!eps && <p className="muted" style={{ marginTop: 28 }}>Loading your shows…</p>}
@@ -98,14 +99,14 @@ export default function Shows() {
         <section key={s.id || "other"} style={{ marginTop: 40 }}>
           <div className="row" style={{ justifyContent: "space-between", marginBottom: 16 }}>
             <h2 style={{ margin: 0, fontSize: 26 }}>{s.name}</h2>
-            {s.id && <a href="/brand-kits">Show settings</a>}
+            {s.id && <a href={here("/brand-kits")}>Show settings</a>}
           </div>
           <div className="shelf">
             {s.eps.map(({ p, job, thumb, hasEpisode, clips, seconds }) => {
               const st = episodeStatus(p, job, hasEpisode);
               const editing = job && ["queued", "running"].includes(job.status) && job.kind !== "inspect";
               return (
-                <a key={p.id} href={`/projects/${p.id}`} style={{ color: "inherit" }}>
+                <a key={p.id} href={here(`/projects/${p.id}`)} style={{ color: "inherit" }}>
                   <div className="ep-thumb">
                     {thumb && <img src={thumb} alt="" style={{ opacity: editing ? 0.5 : 0.9 }} />}
                     {editing ? (

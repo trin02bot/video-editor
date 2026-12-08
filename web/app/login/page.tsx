@@ -1,4 +1,5 @@
 "use client";
+import { here, abs } from "@/lib/base";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import Logo from "@/components/Logo";
@@ -24,7 +25,7 @@ export default function Login() {
     e.preventDefault(); say(""); setBusy(true);
     try {
       if (mode === "forgot") {
-        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${location.origin}/reset` });
+        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: abs(`/reset`) });
         return error ? say(error.message) : say("If that email has an account, a link to set a new password is on its way.", true);
       }
       if (mode === "up") {
@@ -32,14 +33,14 @@ export default function Login() {
         const { data: valid } = await supabase.rpc("invite_valid", { c: code });
         if (!valid) return say("That invite code isn't valid or has already been used.");
         const res = await supabase.auth.signUp({ email, password,
-          options: { emailRedirectTo: `${location.origin}/`, data: { full_name: name.trim(), invite: code } } });
+          options: { emailRedirectTo: abs(`/`), data: { full_name: name.trim(), invite: code } } });
         if (res.error) return say(/INVITE_REQUIRED|Database error/.test(res.error.message) ? "That invite code isn't valid or has already been used." : res.error.message);
         if (!res.data.session) return say("Check your email to confirm your account.", true);
-        location.href = "/"; return;
+        location.href = here("/"); return;
       }
       const res = await supabase.auth.signInWithPassword({ email, password });
       if (res.error) return say(res.error.message === "Invalid login credentials" ? "Wrong email or password." : res.error.message);
-      location.href = "/";
+      location.href = here("/");
     } finally { setBusy(false); }
   }
   const title = mode === "in" ? <>Welcome <em>back.</em></> : mode === "up" ? <>Create your <em>studio.</em></> : <>Reset your <em>password.</em></>;

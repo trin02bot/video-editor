@@ -1,4 +1,5 @@
 "use client";
+import { abs } from "@/lib/base";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -104,7 +105,7 @@ export default function Review({ params }: { params: { id: string } }) {
     let tok = ex?.[0]?.token as string | undefined;
     if (!tok) { const { data } = await supabase.from("review_links").insert({ project_id: p!.id, created_by: acct?.userId ?? null }).select("token").single(); tok = data?.token; }
     if (!tok) { setShared("Couldn't make a link"); return; }
-    const url = `${location.origin}/r/${tok}`;
+    const url = abs(`/r/${tok}`);
     try { await navigator.clipboard.writeText(url); setShared("Link copied"); } catch { window.prompt("Copy this review link:", url); setShared("Link ready"); }
     setTimeout(() => setShared(""), 4000);
   }

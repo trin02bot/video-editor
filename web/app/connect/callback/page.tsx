@@ -1,4 +1,5 @@
 "use client";
+import { here, abs } from "@/lib/base";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
@@ -15,7 +16,7 @@ export default function ConnectCallback() {
       if (err) { setMsg(`${label(platform)} didn't connect: ${err}`); setDone(true); return; }
       if (!code || state !== sessionStorage.getItem("oauth_state")) { setMsg("That sign-in link is out of date. Start again from the Plan page."); setDone(true); return; }
       const { data, error } = await supabase.from("social_connects").insert({
-        org_id: orgId, platform, code, redirect_uri: `${location.origin}/connect/callback`, verifier: sessionStorage.getItem("oauth_verifier"),
+        org_id: orgId, platform, code, redirect_uri: abs(`/connect/callback`), verifier: sessionStorage.getItem("oauth_verifier"),
       }).select("id").single();
       sessionStorage.removeItem("oauth_state"); sessionStorage.removeItem("oauth_verifier");
       if (error || !data) { setMsg("We couldn't save the connection. Try again."); setDone(true); return; }
@@ -23,7 +24,7 @@ export default function ConnectCallback() {
       for (let i = 0; i < 80; i++) {
         await new Promise((r) => setTimeout(r, 5000));
         const { data: c } = await supabase.from("social_connects").select("status, error").eq("id", data.id).single();
-        if (c?.status === "done") { location.href = "/account#publishing"; return; }
+        if (c?.status === "done") { location.href = here("/account#publishing"); return; }
         if (c?.status === "failed") { setMsg(`${label(platform)} didn't connect: ${c.error}`); setDone(true); return; }
       }
       setDone(true);

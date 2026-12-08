@@ -59,12 +59,14 @@ def color_match(proj: Project, sync: dict, log=print) -> dict[str, list[float]]:
     return gains
 
 
-LOOKS = {   # one show look on top of each camera's correction (gentle: faces stay natural)
-    "none": "", "natural": "",
-    "cinematic": "curves=master='0/0.015 0.25/0.225 0.5/0.5 0.75/0.775 1/0.985',"
-                 "colorbalance=rs=-0.03:bs=0.035:rh=0.025:bh=-0.02,eq=saturation=1.05,",
-    "punchy": "curves=master='0/0 0.25/0.2 0.5/0.5 0.75/0.8 1/1',eq=saturation=1.12,",
-}
+def look_of(proj: Project) -> str:
+    from .luts import resolve
+    return resolve(getattr(proj.outputs, "look", "cinematic"))
+
+
+def untouched(proj: Project) -> bool:
+    """'Original': the client wants the footage's own color, with no matching, correction or look."""
+    return look_of(proj) == "original"
 
 
 def grade(proj: Project, sync: dict, gains: dict, log=print) -> dict[str, str]:
@@ -112,10 +114,14 @@ def grade(proj: Project, sync: dict, gains: dict, log=print) -> dict[str, str]:
 
 
 def cam_grade(proj: Project, cam: str, look: bool = True) -> str:
-    """Filter chain (ending in ',') for a camera: its correction, then the episode look."""
+    """Filter chain (ending in ',') for a camera: its exposure correction, then the show look (a 3D LUT)."""
+    from . import luts
+    if untouched(proj):
+        return ""
     f = proj.work_dir / "grade.json"
-    corr = json.loads(f.read_text()).get(cam, "") if f.exists() and proj.outputs.look != "none" else ""
-    return corr + (LOOKS.get(proj.outputs.look, "") if look else "")
+    corr = json.loads(f.read_text()).get(cam, "") if f.exists() else ""
+    lut = luts.vf(look_of(proj), proj.work_dir / "luts", float(getattr(proj.outputs, "look_strength", 1.0))) if look else ""
+    return corr + lut
 
 
 def source_args(proj: Project, sync: dict, cam_id: str, k0: int, k1: int) -> tuple[list[str], str]:
@@ -155,7 +161,7 @@ def render_segments(proj: Project, sync: dict, gains: dict, edl: list[dict], seg
         cam = s["shot"].split(":")[0]
         inp, pre = source_args(proj, sync, cam, s["k0"], s["k1"])
         x, y, w, h = s["crop"]
-        g = gains.get(cam, [1, 1, 1])
+        g = [1.0, 1.0, 1.0] if untouched(proj) else gains.get(cam, [1, 1, 1])
         col = "" if g == [1.0, 1.0, 1.0] else f"format=gbrp,colorchannelmixer=rr={g[0]:.3f}:gg={g[1]:.3f}:bb={g[2]:.3f},"
         base = col
         # GPU decode (if enabled) + full grade; then CPU decode; 1 thread; without the look; without any

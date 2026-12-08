@@ -291,7 +291,8 @@ def _one_short(proj, sync, fc, path, gains, final_audio, words, out_dir, P, n, c
                         "crop": framing.vertical(proj, fc, cam, pid, t0, t1), "who": sp})
         for i in range(1, len(edl)):
             edl[i]["k0"] = edl[i - 1]["k1"]
-        files = render.render_segments(proj, sync, gains, edl, tmp / "seg", 1080, 1920, "eq=contrast=1.05:saturation=0.95,")
+        files = render.render_segments(proj, sync, gains, edl, tmp / "seg", 1080, 1920,
+                                       "" if render.look_of(proj) in ("original", "natural", "none") else "eq=contrast=1.05:saturation=0.95,")
         v = render.concat(files, tmp / "v.mp4")
         nf = sum(e["k1"] - e["k0"] for e in edl)
         aw = tmp / "a.wav"

@@ -22,6 +22,7 @@ type FileRow = { id: string; camera_id: string; storage_path: string | null; ori
 import { CaptionsView, CopyButton, TranscriptView, parsePostCaptions } from "@/components/TextOutputs";
 import type { Tag } from "@/components/VideoEditor";
 import LowerThirds, { type LTStyle } from "@/components/LowerThirds";
+import LookPicker, { lookLabel } from "@/components/LookPicker";
 
 const KIND_LABEL: Record<string, string> = {
   episode: "Full episode", part: "Full-quality parts", trailer: "Trailer", short: "Shorts",
@@ -145,6 +146,8 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const job = jobs.find((j) => j.kind !== "excerpt" && j.status === "running") ?? jobs.find((j) => j.kind !== "excerpt" && j.status === "queued")
     ?? jobs.find((j) => j.kind !== "excerpt" && !(j.error ?? "").startsWith("Skipped:"));
   const inspect = dels.filter((d) => d.kind === "inspect");
+  const lookPreviews: Record<string, string> = Object.fromEntries(shown.filter((d) => d.kind === "look_preview" && urls[d.id])
+    .map((d) => [d.title, urls[d.id]]));
   const video = cams.filter((c) => (c.kind ?? "video") === "video");
   const audioTracks = cams.filter((c) => c.kind === "audio");
   const mapped = video.length > 0 && video.every((c) => c.person_order.length > 0);
@@ -270,7 +273,6 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
   const palette = ["#19E3A1", "#1F6FFF", "#C084FC", "#F472B6", "#22D3EE"];
   (tl?.shots ?? []).forEach(([c]) => { if (!camColors[c]) camColors[c] = c === "wide" ? "#5B6475" : palette[Object.keys(camColors).filter((k) => k !== "wide").length % palette.length]; });
   const totalFrames = (tl?.shots ?? []).reduce((n, [, f]) => n + f, 0);
-  const lookName: Record<string, string> = { cinematic: "Cameras matched, cinematic grade", natural: "Cameras matched, natural color", punchy: "Cameras matched, punchy grade", none: "White balance matched" };
   const clipsG = outputs.find((g) => g.kind === "short");
   const viralG = outputs.find((g) => g.kind === "viral");
   const vmDel = latest("viral_meta");
@@ -500,15 +502,11 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
               <option value="2160">4K (needs 4K cameras)</option>
             </select>
           </div>
-          <div>
-            <label htmlFor="look">Color grade</label>
-            <select id="look" value={String(p.outputs?.look ?? "cinematic")}
-              onChange={(e) => saveProject({ outputs: { ...p.outputs, look: e.target.value } })}>
-              <option value="cinematic">Cinematic (rich contrast, warm skin, cool shadows)</option>
-              <option value="natural">Natural (exposure &amp; color fixes only)</option>
-              <option value="punchy">Punchy (bold contrast &amp; color)</option>
-              <option value="none">None (as shot, white balance matched)</option>
-            </select>
+          <div style={{ gridColumn: "1 / -1" }}>
+            <label>Color look</label>
+            <LookPicker value={String(p.outputs?.look ?? "cinematic")} strength={Number(p.outputs?.look_strength ?? 1)} previews={lookPreviews}
+              disabled={gone} onChange={(look, look_strength) => saveProject({ outputs: { ...p.outputs, look, look_strength } })}
+              onPreview={working ? undefined : () => queue("inspect")} />
           </div>
           <div>
             <label htmlFor="mainaudio">Main audio</label>
@@ -610,7 +608,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
           <div className="tiles">
             <div><div className="k">Cameras</div><div className="v">{video.length} synced to the sound{tl?.shots?.length ? ` · ${tl.shots.length} cuts` : ""}</div></div>
             <div><div className="k">Audio</div><div className="v">Cleaned and leveled to broadcast (−16 LUFS)</div></div>
-            <div><div className="k">Color</div><div className="v">{lookName[String(p.outputs?.look ?? "cinematic")] ?? "Cameras matched"}</div></div>
+            <div><div className="k">Color</div><div className="v">{lookLabel(String(p.outputs?.look ?? "cinematic"))}</div></div>
             <div><div className="k">Captions</div><div className="v">{sDel ? "Every word, speakers labeled" : "Not made for this edit"}</div></div>
           </div>
         </div>
@@ -902,15 +900,11 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
               <option value="2160">4K (needs 4K cameras)</option>
             </select>
           </div>
-          <div>
-            <label htmlFor="look">Color grade</label>
-            <select id="look" value={String(p.outputs?.look ?? "cinematic")}
-              onChange={(e) => saveProject({ outputs: { ...p.outputs, look: e.target.value } })}>
-              <option value="cinematic">Cinematic (rich contrast, warm skin, cool shadows)</option>
-              <option value="natural">Natural (exposure &amp; color fixes only)</option>
-              <option value="punchy">Punchy (bold contrast &amp; color)</option>
-              <option value="none">None (as shot, white balance matched)</option>
-            </select>
+          <div style={{ gridColumn: "1 / -1" }}>
+            <label>Color look</label>
+            <LookPicker value={String(p.outputs?.look ?? "cinematic")} strength={Number(p.outputs?.look_strength ?? 1)} previews={lookPreviews}
+              disabled={gone} onChange={(look, look_strength) => saveProject({ outputs: { ...p.outputs, look, look_strength } })}
+              onPreview={working ? undefined : () => queue("inspect")} />
           </div>
           <div>
             <label htmlFor="mainaudio">Main audio</label>

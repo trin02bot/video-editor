@@ -39,13 +39,19 @@ export default function LutCanvas({ video, lut }: { video: React.RefObject<HTMLV
     g.texImage3D(g.TEXTURE_3D, 0, g.RGBA16F, LUT_SIZE, LUT_SIZE, LUT_SIZE, 0, g.RGBA, g.FLOAT, lut);
   }, [lut]);
 
-  useEffect(() => {                                   // draw every frame while a look is previewing
-    if (!lut) return;
-    let raf = 0;
+  useEffect(() => {                                   // draw each new video frame while a look is previewing
+    const v0 = video.current;
+    if (!lut || !v0) return;
+    // the browser may put video on its own layer above the page; while previewing, the graded canvas is the picture
+    v0.style.opacity = "0";
+    let raf = 0, last = "";
     const draw = () => {
       raf = requestAnimationFrame(draw);
       const s = gl.current, v = video.current, c = cv.current;
       if (!s || !v || !c || v.readyState < 2 || !ok.current) return;
+      const key = `${v.currentTime}|${c.width}|${c.height}|${v.getBoundingClientRect().width}`;
+      if (key === last) return;                       // same frame, same size: nothing to redraw
+      last = key;
       const box = v.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
       const vw = v.videoWidth || 16, vh = v.videoHeight || 9, k = Math.min(box.width / vw, box.height / vh);
       const w = vw * k, h = vh * k;                   // letterboxed like the video itself
@@ -56,11 +62,11 @@ export default function LutCanvas({ video, lut }: { video: React.RefObject<HTMLV
       try {
         g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, s.vt);
         g.texImage2D(g.TEXTURE_2D, 0, g.RGB, g.RGB, g.UNSIGNED_BYTE, v);
-      } catch { ok.current = false; c.style.display = "none"; return; }   // video can't be read (no CORS): show it ungraded
+      } catch { ok.current = false; c.style.display = "none"; v.style.opacity = ""; return; }   // video can't be read: show it ungraded
       g.viewport(0, 0, pw, ph); g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
     };
     draw();
-    return () => cancelAnimationFrame(raf);
+    return () => { cancelAnimationFrame(raf); v0.style.opacity = ""; };
   }, [lut, video]);
 
   return <canvas ref={cv} aria-hidden style={{ position: "absolute", pointerEvents: "none", display: lut && ok.current ? "block" : "none" }} />;

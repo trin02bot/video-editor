@@ -10,6 +10,7 @@ import TranscriptEditor, { type Word } from "@/components/TranscriptEditor";
 import { type Tag } from "@/components/VideoEditor";
 import CapEditor, { type Pick } from "@/components/CapEditor";
 import LowerThirds, { type LTStyle } from "@/components/LowerThirds";
+import LookPicker from "@/components/LookPicker";
 import { lastEditSnapshot, settingsSnapshot } from "@/lib/guide";
 
 /** Full-screen editing for a finished episode: cuts on the video or the transcript, name tags, tag style. */
@@ -29,10 +30,11 @@ export default function EditPage({ params }: { params: { id: string } }) {
   const [saved, setSaved] = useState("");
   const epId = useRef<string | null>(null);
   const [exportUrl, setExportUrl] = useState("");
+  const [lookPrev, setLookPrev] = useState<Record<string, string>>({});
   const [parts, setParts] = useState<(Deliverable & { url?: string })[]>([]);
 
   // ---- every edit is one step in a shared history (undo/redo) and is saved the moment it's made
-  type Doc = { removals: Removal[]; lt: Record<string, unknown>; picks: Pick[]; splits: number[]; titles: Record<string, string> };
+  type Doc = { removals: Removal[]; lt: Record<string, unknown>; picks: Pick[]; splits: number[]; titles: Record<string, string>; look: string; ls: number };
   const pRef = useRef<Project | null>(null); pRef.current = p;
   const peopleRef = useRef<Person[]>([]); peopleRef.current = people;
   const epRef = useRef<Deliverable | null>(null); epRef.current = episode;
@@ -44,7 +46,8 @@ export default function EditPage({ params }: { params: { id: string } }) {
   const docNow = (): Doc => {
     const pp = pRef.current!, es = pp.outputs?.editor_splits as { job?: string; at?: number[] } | undefined;
     return { removals: pp.removals ?? [], lt: (pp.outputs?.lower_thirds ?? {}) as Record<string, unknown>, picks: (pp.outputs?.camera_overrides ?? []) as Pick[],
-      splits: es && es.job === epRef.current?.job_id ? es.at ?? [] : lsSplits.current, titles: Object.fromEntries(peopleRef.current.map((x) => [x.id, x.title ?? ""])) };
+      splits: es && es.job === epRef.current?.job_id ? es.at ?? [] : lsSplits.current, titles: Object.fromEntries(peopleRef.current.map((x) => [x.id, x.title ?? ""])),
+      look: String(pp.outputs?.look ?? "cinematic"), ls: Number(pp.outputs?.look_strength ?? 1) };
   };
   function persist(patch: Partial<Project>, titles: [string, string][]) {
     pending.current += 1; setSave("saving");
@@ -62,7 +65,7 @@ export default function EditPage({ params }: { params: { id: string } }) {
   }
   function applyDoc(d: Doc) {
     const pp = pRef.current!;
-    const outputs = { ...(pp.outputs ?? {}), lower_thirds: d.lt, camera_overrides: d.picks, editor_splits: { job: epRef.current?.job_id ?? null, at: d.splits } };
+    const outputs = { ...(pp.outputs ?? {}), lower_thirds: d.lt, camera_overrides: d.picks, look: d.look, look_strength: d.ls, editor_splits: { job: epRef.current?.job_id ?? null, at: d.splits } };
     const next = { ...pp, removals: d.removals, outputs } as Project; pRef.current = next; setP(next);
     const changed = peopleRef.current.filter((x) => d.titles[x.id] !== undefined && (x.title ?? "") !== d.titles[x.id]);
     if (changed.length) { const ppl = peopleRef.current.map((x) => (d.titles[x.id] !== undefined ? { ...x, title: d.titles[x.id] } : x)); peopleRef.current = ppl; setPeople(ppl); }
@@ -108,6 +111,12 @@ export default function EditPage({ params }: { params: { id: string } }) {
       const sg = await supabase.storage.from("deliverables").createSignedUrls(exs.map((d) => d.storage_path), 6 * 3600, { download: true });
       setParts(exs.map((d, i) => ({ ...d, url: sg.data?.[i]?.signedUrl ?? undefined })));
     } else setParts([]);
+    const lp = await supabase.from("deliverables").select("*").eq("project_id", params.id).eq("kind", "look_preview").order("created_at", { ascending: false }).limit(20);
+    const lps = ((lp.data ?? []) as Deliverable[]).filter((d, _, all) => d.job_id === all[0].job_id);
+    if (lps.length) {
+      const sg = await supabase.storage.from("deliverables").createSignedUrls(lps.map((d) => d.storage_path), 6 * 3600);
+      setLookPrev(Object.fromEntries(lps.map((d, i) => [d.title, sg.data?.[i]?.signedUrl ?? ""]).filter(([, u]) => u)));
+    }
     setWords((t.data?.words as Word[] | undefined) ?? null);
     setTl(t.data?.keep ? { keep: t.data.keep as [number, number][], fps: t.data.keep_fps ?? 30, job: t.data.keep_job, tags: (t.data.tags as Tag[] | null) ?? [], shots: (t.data.shots as [string, number][] | null) ?? [] } : null);
     if (a.data?.brand_kit_id && !kit) {
@@ -237,6 +246,16 @@ export default function EditPage({ params }: { params: { id: string } }) {
             ? <TranscriptEditor words={words} people={people} removals={p.removals} disabled={gone} onChange={(r) => commit((d) => ({ ...d, removals: r }))}
                 onSeek={ready ? (t) => setSeekTo({ t, n: Date.now() }) : undefined} />
             : <p className="muted" style={{ margin: 0 }}>The transcript appears here after the first edit.</p>}
+        </div>
+      </details>
+
+      <details className="card" open id="color">
+        <summary style={{ cursor: "pointer", fontWeight: 600 }}>Color look <span className="dim" style={{ fontWeight: 400, fontSize: 13 }}>· pick Original to remove all color grading</span></summary>
+        <div style={{ marginTop: 14 }}>
+          <LookPicker value={String(p.outputs?.look ?? "cinematic")} strength={Number(p.outputs?.look_strength ?? 1)} previews={lookPrev} disabled={gone}
+            onChange={(look, ls) => commit((d) => ({ ...d, look, ls }), "look")}
+            onPreview={working ? undefined : async () => { await supabase.from("jobs").insert({ project_id: p.id, kind: "inspect" }); setSaved("Making the look previews… about a minute."); load(); }} />
+          <p className="dim" style={{ fontSize: 13, margin: "10px 0 0" }}>The player shows the current version. Your new color shows up after you Export.</p>
         </div>
       </details>
 

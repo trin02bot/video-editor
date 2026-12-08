@@ -23,6 +23,7 @@ import { CaptionsView, CopyButton, TranscriptView, parsePostCaptions } from "@/c
 import type { Tag } from "@/components/VideoEditor";
 import LowerThirds, { type LTStyle } from "@/components/LowerThirds";
 import LookPicker, { lookLabel } from "@/components/LookPicker";
+import SyncReport from "@/components/SyncReport";
 
 const KIND_LABEL: Record<string, string> = {
   episode: "Full episode", part: "Full-quality parts", trailer: "Trailer", short: "Shorts",
@@ -572,6 +573,9 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
                 <button className="ghost" disabled={gone || working} onClick={() => queue("inspect")}>Re-check faces</button>
                 <p className="dim" style={{ fontSize: 13, margin: "6px 0 0" }}>{gone || working ? blockReason : "Run the camera check again, for example after replacing a camera file."}</p>
               </div>
+              <div style={{ gridColumn: "1 / -1" }}>
+                <SyncReport jobs={jobs} disabled={working || gone} onFix={() => queue("redo", { stage: "resync" })} />
+              </div>
               <div>
                 <button className="ghost" disabled={!!blockReason || !hasEdit} onClick={() => queue("redo", { stage: "edit" })}>Rebuild the edit from scratch</button>
                 <p className="dim" style={{ fontSize: 13, margin: "6px 0 0" }}>{!hasEdit ? "Available after the first edit." : "Re-plans every camera switch and re-renders everything. Slower; use Update edit for normal changes."}</p>
@@ -969,6 +973,9 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
               <div>
                 <button className="ghost" disabled={gone || working} onClick={() => queue("inspect")}>Re-check faces</button>
                 <p className="dim" style={{ fontSize: 13, margin: "6px 0 0" }}>{gone || working ? blockReason : "Run the camera check again, for example after replacing a camera file."}</p>
+              </div>
+              <div style={{ gridColumn: "1 / -1" }}>
+                <SyncReport jobs={jobs} disabled={working || gone} onFix={() => queue("redo", { stage: "resync" })} />
               </div>
               <div>
                 <button className="ghost" disabled={!!blockReason || !hasEdit} onClick={() => queue("redo", { stage: "edit" })}>Rebuild the edit from scratch</button>

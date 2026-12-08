@@ -135,8 +135,9 @@ def source_args(proj: Project, sync: dict, cam_id: str, k0: int, k1: int) -> tup
     pre = ""
     if info["full_range"]:
         pre += "scale=in_range=full:out_range=tv,format=yuv420p,"
-    if abs(info["fps"] - FPS) > 0.01:
-        pre += f"fps={FPS},"
+    ft = ft + media.av_offset(f)                      # sound starts later/earlier than picture in this file
+    if abs(info["fps"] - FPS) > 0.01 or info.get("vfr"):
+        pre += f"fps={FPS},"                           # by timestamp: variable-rate phone video can't drift
         ss = ft
     else:
         ss = ft - 0.5 / FPS
@@ -152,9 +153,12 @@ def render_segments(proj: Project, sync: dict, gains: dict, edl: list[dict], seg
     def one(i):
         s = edl[i]; n = s["k1"] - s["k0"]
         # named by content, not position: after a cut, unchanged shots are reused instead of re-rendered
+        fa = file_at(sync, s["shot"].split(":")[0], s["k0"] / FPS, s["k1"] / FPS, margin=0.0)
+        fix = ([media.av_offset(fa[0]), bool(media.probe(fa[0]).get("vfr"))] if fa else [])
+        fix = fix if fix and (fix[0] or fix[1]) else []
         key = json.dumps([s["shot"], s["k0"], s["k1"], s["crop"], gains.get(s["shot"].split(":")[0]),
                           cam_grade(proj, s["shot"].split(":")[0]), out_w, out_h, extra_vf, ENC[4], ENC[6]]
-                         + ([s["tag"]] if s.get("tag") else []), sort_keys=True)
+                         + ([s["tag"]] if s.get("tag") else []) + ([{"avfix": fix}] if fix else []), sort_keys=True)
         f = seg_dir / f"{hashlib.sha1(key.encode()).hexdigest()[:20]}.mp4"
         if f.exists() and f.stat().st_size > 0 and _frames(f) == n:
             return f

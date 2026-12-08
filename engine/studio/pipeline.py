@@ -7,7 +7,7 @@ import shutil
 import time
 from pathlib import Path
 
-from . import audio, deliver, faces, llm, multicam, render, shorts, speakers, sync, titles, trailer, transcribe, thumbnail
+from . import audit, audio, deliver, faces, llm, multicam, render, shorts, speakers, sync, titles, trailer, transcribe, thumbnail
 from .config import Project
 from .media import FPS
 
@@ -197,6 +197,12 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
                 S.log(f"content pack: skipped ({str(e).splitlines()[0][:160]})")
     S.stage("color"); gains = render.color_match(proj, sy, S.log); render.grade(proj, sy, gains, S.log)
     S.stage("audio"); final_master = audio.level(proj, path, segs, S.log, src=audio.mix_cameras(proj, sy, path, segs, S.log))
+    ref16 = proj.work_dir / "audio" / "master16.wav"
+    if ref16.exists() and not audit.mix(final_master, ref16, S.log):
+        # never deliver out-of-sync sound: rebuild the soundtrack from the main camera's own (always in sync) audio
+        S.log("audio: the mixed soundtrack failed the sync check - using the main camera's sound instead")
+        invalidate(proj, "audio")
+        final_master = audio.level(proj, path, segs, S.log, src=audio.master48(proj))
     ep_dir = proj.work_dir / "episode"; ep_dir.mkdir(exist_ok=True)
     tl_audio = audio.timeline(final_master, keep, ep_dir / "audio.wav")
     if want("episode") and proj.outputs.full_episode:
@@ -211,6 +217,9 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
                                        progress=lambda p: (S.d.update(progress=(STAGES.index("episode") + p) / len(STAGES)), S.save()))
         video = render.concat(files, ep_dir / "video.mp4")
         f = render.mux(video, tl_audio, proj.out_dir / f"{proj.name}.mp4", title=f"{proj.brand.show_name} {proj.brand.episode_label}".strip())
+        if not audit.episode(f, tl_audio, FPS, S.log):
+            raise RuntimeError("The finished episode failed its sound-sync check, so it wasn't delivered. "
+                               "Nothing was lost - re-run the edit, and if it happens again contact support.")
         out["episode"] = str(f); S.output("episode", str(f))
         S.log(f"episode: {sum(s['k1']-s['k0'] for s in edl_tl)/FPS/60:.1f} min -> {f.name}")
         if proj.limit is None and proj.outputs.thumbnails:

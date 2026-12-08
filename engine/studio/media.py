@@ -20,10 +20,26 @@ def run(cmd: list[str]) -> None:
 
 
 @lru_cache(maxsize=None)
+def _rate(r) -> float:
+    try:
+        a, b = str(r).split("/"); return float(a) / float(b) if float(b) else 0.0
+    except Exception:
+        return 0.0
+
+
+@lru_cache(maxsize=4096)
+def av_offset(path: str) -> float:
+    """Seconds from the file's start to its first sound sample. Sync (and so the master timeline) is measured on
+    the sound, which starts at sample 0 of the extracted audio; picture is sought from the file's start. When a
+    camera writes sound a little after (or before) its first frame, the picture must be shifted by this much."""
+    i = probe(path)
+    return round(i["a_start"] - i["f_start"], 4) if i.get("a_duration") is not None else 0.0
+
+
 def probe(path: str) -> dict:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries",
-         "format=duration:stream=index,codec_type,width,height,r_frame_rate,pix_fmt,color_range,sample_rate,channels,start_time,duration,nb_frames",
+         "format=duration,start_time:stream=index,codec_type,width,height,r_frame_rate,avg_frame_rate,pix_fmt,color_range,sample_rate,channels,start_time,duration,nb_frames",
          "-of", "json", path], capture_output=True, text=True, check=True).stdout
     d = json.loads(out)
     v = next((s for s in d["streams"] if s["codec_type"] == "video"), {})
@@ -33,6 +49,10 @@ def probe(path: str) -> dict:
     vdur = (int(v["nb_frames"]) / fps) if v.get("nb_frames", "N/A") not in ("N/A", "0") and fps else f(v, "duration")
     return {
         "v_start": f(v, "start_time") or 0.0, "a_start": f(a, "start_time") or 0.0,
+        "f_start": float(d["format"].get("start_time") or 0.0) if d["format"].get("start_time") not in (None, "N/A") else 0.0,
+        "a_duration": f(a, "duration"),
+        # phones and screen recorders often write variable frame rate: nominal and average rates disagree
+        "vfr": bool(v) and _rate(v.get("avg_frame_rate")) > 0 and abs(_rate(v.get("avg_frame_rate")) - fps) / max(fps, 1) > 0.002,
         "v_duration": vdur or float(d["format"]["duration"]),
         "duration": float(d["format"]["duration"]),
         "width": int(v.get("width", 0)), "height": int(v.get("height", 0)),

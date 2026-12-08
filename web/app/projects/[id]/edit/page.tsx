@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/useAuth";
 import type { Camera, Deliverable, Job, Person, Project, Removal } from "@/lib/types";
@@ -11,6 +11,7 @@ import { type Tag } from "@/components/VideoEditor";
 import CapEditor, { type Pick } from "@/components/CapEditor";
 import LowerThirds, { type LTStyle } from "@/components/LowerThirds";
 import LookPicker from "@/components/LookPicker";
+import { previewLut } from "@/lib/looks";
 import { lastEditSnapshot, settingsSnapshot } from "@/lib/guide";
 
 /** Full-screen editing for a finished episode: cuts on the video or the transcript, name tags, tag style. */
@@ -31,6 +32,7 @@ export default function EditPage({ params }: { params: { id: string } }) {
   const epId = useRef<string | null>(null);
   const [exportUrl, setExportUrl] = useState("");
   const [lookPrev, setLookPrev] = useState<Record<string, string>>({});
+  const [baked, setBaked] = useState<{ look: string; strength: number } | null>(null);   // the look in the video on screen
   const [parts, setParts] = useState<(Deliverable & { url?: string })[]>([]);
 
   // ---- every edit is one step in a shared history (undo/redo) and is saved the moment it's made
@@ -104,6 +106,11 @@ export default function EditPage({ params }: { params: { id: string } }) {
       const b = supabase.storage.from("deliverables");
       const [s, x] = await Promise.all([b.createSignedUrl(ep.storage_path, 6 * 3600), b.createSignedUrl(ep.storage_path, 6 * 3600, { download: true })]);
       setSrc(s.data?.signedUrl ?? ""); setExportUrl(x.data?.signedUrl ?? "");
+      // which look this version was rendered with, so the live preview can swap it for the one picked now
+      const ej = await supabase.from("jobs").select("params").eq("id", ep.job_id).maybeSingle();
+      let o: Record<string, unknown> = {};
+      try { o = JSON.parse(String((ej.data?.params as Record<string, unknown> | null)?.settings ?? "{}")).o ?? {}; } catch { /* older render */ }
+      setBaked({ look: String(o.look ?? "cinematic"), strength: Number(o.look_strength ?? 1) });
     }
     const ex = await supabase.from("deliverables").select("*").eq("project_id", params.id).eq("kind", "excerpt").order("created_at", { ascending: false }).limit(20);
     const exs = (ex.data ?? []) as Deliverable[];
@@ -139,6 +146,8 @@ export default function EditPage({ params }: { params: { id: string } }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uid]);
 
+  const lookNow = String(p?.outputs?.look ?? "cinematic"), lsNow = Number(p?.outputs?.look_strength ?? 1);
+  const lut = useMemo(() => (baked ? previewLut(baked, { look: lookNow, strength: lsNow }) : null), [baked, lookNow, lsNow]);
   if (!p) return <p className="muted">Loading…</p>;
   const gone = !!p.footage_deleted_at;
   const working = jobs.some((j) => j.kind !== "excerpt" && (j.status === "queued" || j.status === "running"));   // exporting a part never blocks editing
@@ -204,7 +213,7 @@ export default function EditPage({ params }: { params: { id: string } }) {
 
       <div style={{ marginTop: 18 }}>
         {ready ? (
-          <CapEditor src={src} keep={tl!.keep} fps={tl!.fps} shots={tl!.shots} storageKey={`${p.id}:${episode!.job_id}`}
+          <CapEditor lut={lut} src={src} keep={tl!.keep} fps={tl!.fps} shots={tl!.shots} storageKey={`${p.id}:${episode!.job_id}`}
             removals={p.removals} onRemovals={(r) => commit((d) => ({ ...d, removals: r }))} disabled={gone} seekTo={seekTo}
             cameras={video.map((c) => c.label)} picks={(p.outputs?.camera_overrides ?? []) as Pick[]}
             onPicks={(picks) => commit((d) => ({ ...d, picks }))}
@@ -255,7 +264,7 @@ export default function EditPage({ params }: { params: { id: string } }) {
           <LookPicker value={String(p.outputs?.look ?? "cinematic")} strength={Number(p.outputs?.look_strength ?? 1)} previews={lookPrev} disabled={gone}
             onChange={(look, ls) => commit((d) => ({ ...d, look, ls }), "look")}
             onPreview={working ? undefined : async () => { await supabase.from("jobs").insert({ project_id: p.id, kind: "inspect" }); setSaved("Making the look previews… about a minute."); load(); }} />
-          <p className="dim" style={{ fontSize: 13, margin: "10px 0 0" }}>The player shows the current version. Your new color shows up after you Export.</p>
+          <p className="dim" style={{ fontSize: 13, margin: "10px 0 0" }}>The player shows the new color right away. Export to make it part of your video file.</p>
         </div>
       </details>
 

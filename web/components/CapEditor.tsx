@@ -1,4 +1,5 @@
 "use client";
+import LutCanvas from "@/components/LutCanvas";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Icon from "@/components/Icon";
 import TagMock from "@/components/TagMock";
@@ -27,7 +28,8 @@ function toFinal(m: number, keep: Keep, fps: number) {
 
 /** CapCut-style editor: preview, a scrolling timeline under a fixed playhead (video + name-tag tracks),
  *  and a toolbar: Split, Delete, Add name tag, Undo. Deleted parts are skipped in the preview right away. */
-export default function CapEditor({ src, keep, fps, shots, removals, onRemovals, tags, onTags, people, tagStyle, onExportPart, disabled, storageKey, seekTo, cameras, picks, onPicks, splits, onSplits, onUndo, onRedo, canUndo, canRedo }: {
+export default function CapEditor({ lut, src, keep, fps, shots, removals, onRemovals, tags, onTags, people, tagStyle, onExportPart, disabled, storageKey, seekTo, cameras, picks, onPicks, splits, onSplits, onUndo, onRedo, canUndo, canRedo }: {
+  lut?: Float32Array | null;                                       // live color look over the player
   splits: number[]; onSplits: (s: number[]) => void;                 // cut points, saved with the project
   onUndo: () => void; onRedo: () => void; canUndo: boolean; canRedo: boolean;
   cameras?: string[]; picks?: Pick[]; onPicks?: (p: Pick[]) => void;
@@ -237,7 +239,8 @@ export default function CapEditor({ src, keep, fps, shots, removals, onRemovals,
       {/* preview */}
       <div className="cap-preview" onClick={() => (v.current?.paused ? v.current?.play() : v.current?.pause())}>
         <div ref={preview} className="cap-frame">
-        <video ref={v} playsInline preload="metadata" src={src} style={{ width: "100%", aspectRatio: "16 / 9", display: "block", background: "#000" }} />
+        <video ref={v} playsInline preload="metadata" crossOrigin="anonymous" src={src} style={{ width: "100%", aspectRatio: "16 / 9", display: "block", background: "#000" }} />
+        <LutCanvas video={v} lut={lut ?? null} />
         {tagShown && (() => {
           const live = tagPos && tagPos.i === tagShown.i ? tagPos : null; const p = spot(tagShown.g);
           const fresh = touched.has(tagShown.i);           // changed in this session: not in the video yet, so draw it

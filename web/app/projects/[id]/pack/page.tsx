@@ -1,4 +1,5 @@
 "use client";
+import { here } from "@/lib/base";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
@@ -46,7 +47,7 @@ export default function Pack({ params }: { params: { id: string } }) {
         supabase.from("deliverables").select("*").eq("project_id", params.id).order("created_at", { ascending: true }),
       ]);
       if (!proj) return;
-      if (proj.kind === "reel") { location.replace(`/reels/${proj.id}`); return; }
+      if (proj.kind === "reel") { location.replace( here(`/reels/${proj.id}`)); return; }
       setP(proj as Project);
       if (proj.brand_kit_id) supabase.from("brand_kits").select("show_name, accent").eq("id", proj.brand_kit_id).single().then(({ data }) => setKit(data as Kit));
       // for each kind, the files of the most recent job that made that kind

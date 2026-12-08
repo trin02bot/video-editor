@@ -1,4 +1,5 @@
 "use client";
+import { abs } from "@/lib/base";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/useAuth";
@@ -44,7 +45,7 @@ export default function AccountPage() {
     await supabase.from("invites").insert({ code, plan: inv.plan, uses_left: inv.uses, note: inv.note.trim(), created_by: a!.userId });
     setInv({ ...inv, note: "" }); refresh();
   }
-  const link = (c: string) => `${location.origin}/login?invite=${c}`;
+  const link = (c: string) => abs(`/login?invite=${c}`);
 
   return (
     <>

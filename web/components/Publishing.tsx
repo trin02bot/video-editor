@@ -1,4 +1,5 @@
 "use client";
+import { here } from "@/lib/base";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import Icon from "./Icon";
@@ -67,7 +68,7 @@ export function PublishDialog({ orgId, projectId, deliverable, clipTitle, captio
       <div className="card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560, width: "100%" }}>
         <div className="row" style={{ justifyContent: "space-between" }}><strong>Publish “{clipTitle}”</strong><button className="quiet" onClick={() => onClose(false)} aria-label="Close">✕</button></div>
         {accounts === null ? <p className="muted">Loading…</p> : !usable.length ? (
-          <p className="muted">Connect {vertical ? "YouTube, Instagram, TikTok or Facebook" : "YouTube or Facebook"} first on the <a href="/account#publishing">Plan page</a>.</p>
+          <p className="muted">Connect {vertical ? "YouTube, Instagram, TikTok or Facebook" : "YouTube or Facebook"} first on the <a href={here("/account#publishing")}>Plan page</a>.</p>
         ) : (<>
           <div className="row" style={{ flexWrap: "wrap", gap: 8, margin: "12px 0" }}>
             {usable.map((a) => (

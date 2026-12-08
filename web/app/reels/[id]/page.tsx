@@ -1,4 +1,5 @@
 "use client";
+import { here } from "@/lib/base";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/useAuth";
@@ -50,7 +51,7 @@ export default function ReelPage({ params }: { params: { id: string } }) {
   }, [uid]);
   const working = !!job && ["queued", "running"].includes(job.status);
   useEffect(() => { if (!working) return; const t = setInterval(load, 4000); return () => clearInterval(t); }, [working, load]);
-  if (p && p.kind === "episode") location.replace(`/projects/${p.id}`);
+  if (p && p.kind === "episode") location.replace( here(`/projects/${p.id}`));
 
   function change(fn: (r: Reel) => Reel) {
     if (!p) return;
@@ -83,7 +84,7 @@ export default function ReelPage({ params }: { params: { id: string } }) {
   async function remove() {
     if (!p || !window.confirm(`Delete “${p.name}”? The video and its edits are removed.`)) return;
     await supabase.from("jobs").insert({ project_id: p.id, kind: "delete", params: {} });
-    location.href = "/reels";
+    location.href = here("/reels");
   }
 
   if (!p) return <p className="muted">Loading…</p>;
@@ -98,7 +99,7 @@ export default function ReelPage({ params }: { params: { id: string } }) {
 
   return (
     <>
-      <a href="/reels" className="dim" style={{ fontSize: 14 }}>← All reels</a>
+      <a href={here("/reels")} className="dim" style={{ fontSize: 14 }}>← All reels</a>
       <div className="row" style={{ justifyContent: "space-between", marginTop: 6 }}>
         <h1 style={{ margin: 0 }}>{p.name}</h1>
         <span className="row" style={{ gap: 10 }}>

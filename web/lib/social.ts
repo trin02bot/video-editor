@@ -1,3 +1,4 @@
+import { abs } from "@/lib/base";
 import { supabase } from "@/lib/supabase";
 
 export type Platform = "youtube" | "instagram" | "facebook" | "tiktok";
@@ -22,7 +23,7 @@ const b64url = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new 
 export async function startConnect(p: Platform, orgId: string) {
   const cfg = PLATFORMS.find((x) => x.id === p)!;
   if (!cfg.clientId) throw new Error(`${cfg.label} publishing isn't switched on yet.`);
-  const redirect = `${location.origin}/connect/callback`;
+  const redirect = abs(`/connect/callback`);
   const state = `${p}.${orgId}.${b64url(crypto.getRandomValues(new Uint8Array(12)))}`;
   sessionStorage.setItem("oauth_state", state);
   const q = (o: Record<string, string>) => new URLSearchParams(o).toString();

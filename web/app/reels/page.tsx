@@ -1,4 +1,5 @@
 "use client";
+import { here } from "@/lib/base";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/useAuth";
@@ -139,7 +140,7 @@ export default function Reels() {
         {(rows ?? []).map((r) => {
           const st = status(r);
           return (
-            <a key={r.id} href={`/reels/${r.id}`} className="reel-tile">
+            <a key={r.id} href={here(`/reels/${r.id}`)} className="reel-tile">
               <div className="reel-thumb">
                 {r.cover ? <img src={r.cover} alt="" /> : <span className="dim"><Icon name="film" size={28} /></span>}
                 <span className={`pill-status ${st.cls}`}>{st.label}</span>

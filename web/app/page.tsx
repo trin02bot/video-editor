@@ -1,4 +1,5 @@
 "use client";
+import { here } from "@/lib/base";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/useAuth";
@@ -81,11 +82,11 @@ export default function Studio() {
       <p className="muted" style={{ marginTop: 0 }}>Upload footage, get every file back. Everything in the studio is below.</p>
 
       <section className="upload-hero" aria-label="Upload">
-        <a href="/projects/new" className="up-tile">
+        <a href={here("/projects/new")} className="up-tile">
           <span className="up-icon"><Icon name="upload" size={26} /></span>
           <span><strong>Upload an episode</strong><span className="dim">Multicam podcast or show, 4K OK, or a Google Drive / Dropbox link. You get the episode, trailer, clips, captions, transcript, carousel, newsletter and post copy.</span></span>
         </a>
-        <a href="/reels" className="up-tile">
+        <a href={here("/reels")} className="up-tile">
           <span className="up-icon"><Icon name="film" size={26} /></span>
           <span><strong>Upload reels</strong><span className="dim">Phone videos, up to 20 at once. Each comes back cut, captioned and branded with an opening.</span></span>
         </a>
@@ -95,7 +96,7 @@ export default function Studio() {
         <div className="stat"><span className="mono-s dim">READY TO DOWNLOAD</span><b style={{ color: "var(--green)" }}>{items ? by("ready").length : "–"}</b><span className="dim">episodes &amp; reels</span></div>
         <div className="stat"><span className="mono-s dim">IN THE EDIT</span><b>{items ? by("edit").length : "–"}</b><span className="dim">working now</span></div>
         <div className="stat"><span className="mono-s dim">FILES THIS MONTH</span><b>{items ? files : "–"}</b><span className="dim">delivered</span></div>
-        <div className="stat"><span className="mono-s dim">CLIENTS</span><b>{Object.keys(kits).length}</b><span className="dim"><a href="/brand-kits">brand kits</a></span></div>
+        <div className="stat"><span className="mono-s dim">CLIENTS</span><b>{Object.keys(kits).length}</b><span className="dim"><a href={here("/brand-kits")}>brand kits</a></span></div>
       </section>
 
       <section className="pipe" aria-label="Pipeline">

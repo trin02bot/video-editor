@@ -110,15 +110,30 @@ def lines_from_words(words: list[dict]) -> list[dict]:
     return out
 
 
-def words_from_lines(lines: list[dict]) -> list[dict]:
-    """Edited lines -> timed words: each line's words share its time span, weighted by length."""
+def words_from_lines(lines: list[dict], spoken: list[dict] | None = None) -> list[dict]:
+    """Edited lines -> timed words. A line with the same number of words as was spoken keeps each word's real timing
+    (fixing a misheard word stays in sync); otherwise its words share the line's span, weighted by length.
+    *Starred* words are the client's pick for the big payoff words (editorial styles)."""
     out = []
     for ln in lines:
         toks = str(ln.get("text", "")).split(); s, e = float(ln["s"]), float(ln["e"])
         if not toks or e <= s:
             continue
-        wts = np.array([len(t) + 2 for t in toks], float); edges = s + (e - s) * np.concatenate([[0], np.cumsum(wts) / wts.sum()])
-        out += [{"s": float(edges[i]), "e": float(edges[i + 1]), "w": t, "p": 1.0} for i, t in enumerate(toks)]
+        star, on = [], False                          # *one* or *several words* in stars
+        for t in toks:
+            opens = t.startswith("*"); closes = t.rstrip(".,;:!?").endswith("*") and (len(t.strip("*.,;:!?")) > 0)
+            star.append(on or opens); on = (on or opens) and not closes
+        kept = [(t.replace("*", ""), st) for t, st in zip(toks, star) if t.replace("*", "")]
+        toks, star = [t for t, _ in kept], [st for _, st in kept]
+        if not toks:
+            continue
+        orig = [w for w in (spoken or []) if s - 0.02 <= (w["s"] + w["e"]) / 2 <= e + 0.02]
+        if len(orig) == len(toks):
+            ts = [(w["s"], w["e"]) for w in orig]
+        else:
+            wts = np.array([len(t) + 2 for t in toks], float); edges = s + (e - s) * np.concatenate([[0], np.cumsum(wts) / wts.sum()])
+            ts = [(float(edges[i]), float(edges[i + 1])) for i in range(len(toks))]
+        out += [{"s": float(a), "e": float(b), "w": t, "p": 1.0, **({"star": True} if st else {})} for (a, b), t, st in zip(ts, toks, star)]
     return out
 
 
@@ -380,7 +395,8 @@ def run(src: str, work: Path, out_dir: Path, name: str, reel: dict, kit: dict, m
     words = transcribe(x16, work, whisper_model, log)
     progress(0.25)
     auto_lines = lines_from_words(words)
-    cap_words = words_from_lines(reel["captions"]) if reel.get("captions") else [w for w in words if not is_filler(w["w"])]
+    spoken = [w for w in words if not is_filler(w["w"])]
+    cap_words = words_from_lines(reel["captions"], spoken) if reel.get("captions") else spoken
     keep = plan_cuts(words, dur, x16, S["trim"])
     total = sum(b - a for a, b in keep)
     log(f"cut: {dur:.1f}s -> {total:.1f}s ({len(keep)} parts)")
@@ -416,18 +432,18 @@ def run(src: str, work: Path, out_dir: Path, name: str, reel: dict, kit: dict, m
 
     # 2) captions on the new clock
     vis = []
-    for w in cap_words:
+    for j, w in enumerate(cap_words):
         s, e = omap(w["s"], keep), omap(w["e"], keep)
         m = omap((w["s"] + w["e"]) / 2, keep)
         if m is None:
             continue
-        vis.append({"w": w["w"], "s": s if s is not None else m, "e": e if e is not None else m + 0.15})
+        vis.append({"w": w["w"], "s": s if s is not None else m, "e": e if e is not None else m + 0.15, "src": j, **({"star": True} if w.get("star") else {})})
     style = reel.get("caption_style") or "editorial"
     ed = None
     if style in ("editorial", "editorial_bold"):            # designed edit: kinetic two-size type + changing layouts
         from . import editorial, llm
         plan = None
-        if S["captions"] and vis:
+        if S["captions"] and vis and not any(w.get("star") for w in vis):   # the client picked the big words: use theirs
             try:
                 plan = llm.reel_phrases(llm_model, [w["w"] for w in vis])
             except Exception as e:
@@ -438,6 +454,10 @@ def run(src: str, work: Path, out_dir: Path, name: str, reel: dict, kit: dict, m
             track.append((acc, acc + b - a, (fx * info["w"] - cx0) / cw * W, (fy * info["h"] - cy0) / chh * H)); acc += b - a
         ed = editorial.Editorial(P, vis, total, "bold" if style == "editorial_bold" else "serif", plan, show_text=S["captions"], track=track)
         open_s = 0.0                                        # the design itself is the opening
+        if S["captions"] and not reel.get("captions"):    # the editor shows one line per on-screen phrase, big words in *stars*
+            auto_lines = [{"s": round(cap_words[p[0]["src"]]["s"], 3), "e": round(cap_words[p[-1]["src"]]["e"], 3),
+                           "text": " ".join(w["w"] for w in p if not w["hero"]) + (" " if any(not w["hero"] for w in p) else "")
+                                   + "*" + " ".join(w["w"] for w in p if w["hero"]) + "*"} for p in ed.ph if any(w["hero"] for w in p)]
     sub = ass(vis, P, style if style in ("pop", "clean") else "pop", S["emphasis"], open_s if template == "notebook" else 0.0, total, work / "captions.ass")
     srt_f = srt(vis, out_dir / f"{name}_Captions.srt")
 

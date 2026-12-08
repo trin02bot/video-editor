@@ -150,8 +150,11 @@ def run(proj: Project, sync: dict, log=print) -> dict[str, dict]:
         f_npz = proj.work_dir / f"faces_{cam.id}.npz"
         if not f_npz.exists():
             allrows = []
+            from .sync import trusted
             for f in cam.files:
                 s = sync["files"][f]
+                if not trusted(s):
+                    continue
                 ts, tl = 0.0, None
                 if proj.limit:                            # only analyse the part of this file inside the window
                     a = (proj.limit[0] - s["offset"]) / (1 + s["slope"]); b = (proj.limit[1] - s["offset"]) / (1 + s["slope"])

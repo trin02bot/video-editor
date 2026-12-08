@@ -103,6 +103,10 @@ def _drop_cut_clips(proj: Project, removals, log) -> None:
 
 def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     S = Status(proj, on_output); want = lambda s: only is None or s in only
+    if getattr(proj, "resync", False):                  # "fix the sound sync": re-line-up failed recordings, remix, re-render
+        from . import sync as _sync
+        _sync.recheck(proj, S.log)
+        invalidate(proj, "audio")                       # remix either way: the mix leaves out anything untrusted
     _settings_changed(proj, S.log)
     W, Hh = proj.out_size
     if int(proj.outputs.resolution) >= 2160 and W < 3840:

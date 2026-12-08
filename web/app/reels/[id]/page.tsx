@@ -186,7 +186,8 @@ export default function ReelPage({ params }: { params: { id: string } }) {
             <div className="row" style={{ justifyContent: "space-between" }}>
               <h3 style={{ margin: 0 }}>Words on screen</h3>
             </div>
-            <p className="dim" style={{ fontSize: 13, margin: "6px 0 10px" }}>Fix any word or spelling. Changing words never moves the cuts.</p>
+            <p className="dim" style={{ fontSize: 13, margin: "6px 0 10px" }}>Fix any word or spelling, then press Render changes. Changing words never moves the cuts.
+              {isEditorial(r) && <> Words in <strong>*stars*</strong> show up big. Move the stars to pick different big words.</>}</p>
             {lines.length === 0 && <p className="muted" style={{ fontSize: 14 }}>The words appear here after the first edit.</p>}
             <div style={{ display: "grid", gap: 8 }}>
               {lines.map((l, i) => {

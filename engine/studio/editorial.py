@@ -52,6 +52,20 @@ def readable_on(c, bg, need=4.5):
 def phrases(vis: list[dict], plan: list[dict] | None = None) -> list[list[dict]]:
     """Group words into phrases and mark each phrase's payoff. `plan` (from Claude): [{start, end, hero_start}] word indexes."""
     out: list[list[dict]] = []
+    if any(w.get("star") for w in vis):            # the client starred the big words: each phrase ends on a starred run
+        cur: list[dict] = []
+        for k, w in enumerate(vis):
+            cur.append({**w, "hero": bool(w.get("star"))})
+            nxt_star = k + 1 < len(vis) and vis[k + 1].get("star")
+            if (w.get("star") and not nxt_star) or (not any(x["hero"] for x in cur) and len(cur) >= 9):
+                if not any(x["hero"] for x in cur):
+                    cur[-1]["hero"] = True
+                out.append(cur); cur = []
+        if cur:
+            if not any(x["hero"] for x in cur):
+                cur[-1]["hero"] = True
+            out.append(cur)
+        return out
     if plan:
         try:
             i = 0

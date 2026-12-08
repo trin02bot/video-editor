@@ -19,7 +19,8 @@ from PIL import Image, ImageDraw, ImageFilter
 from . import reel_templates as rt
 
 W, H = 1080, 1920
-CARD = (24, 700, 1056, 1896)
+CARD = (24, 80, 1056, 960)          # video card sits up top so the words always live in the lower half
+TEXT_BOTTOM = 1640                  # captions end here: lower half of the frame, clear of the app buttons
 FULL = (0, 0, W, H)
 STOP = set("a an the and or but so to of in on at for with is are was were be been it its i you we they he she my your our their "
            "this that these those just like really very can will would should could do does did have has had not me us them him her "
@@ -190,6 +191,9 @@ class Editorial:
         lf = self.font(self.sans, 38)
         lead_h = 70 if lead else 0
         y = (bottom - hero_h - lead_h) if bottom is not None else top
+        floor = CARD[3] + 40 if on_paper else H // 2 - 120          # middle of the frame at the highest
+        if y < floor:
+            y = floor
         # where the payoff lines sit (second line nudged right, like a hand-set layout)
         pos = []
         for n, ln in enumerate(lines):
@@ -245,11 +249,11 @@ class Editorial:
         if sc == "card":
             s = ease((since - 0.2) / 0.5)
             if s > 0:                                              # soft brand shapes on the card's corners
-                self.sparkle(d, 120, 150, 22 * s, self.shape)
-                self.sparkle(d, x1 - 46, y0 + 34, 92 * s, self.shape)
-                self.sparkle(d, x0 + 10, y1 - 10, 270 * s, self.shape)
+                self.sparkle(d, W - 120, H - 230, 26 * s, self.shape)
+                self.sparkle(d, x1 - 46, y1 - 34, 92 * s, self.shape)
+                self.sparkle(d, x0 + 20, y0 + 20, 150 * s, self.shape)
             if self.show_text:
-                self.text(img, t, i, True, bottom=CARD[1] + 18)
+                self.text(img, t, i, True, bottom=TEXT_BOTTOM)
         elif self.show_text:
-            self.text(img, t, i, False, top=210)
+            self.text(img, t, i, False, bottom=TEXT_BOTTOM)
         return img.convert("RGB")

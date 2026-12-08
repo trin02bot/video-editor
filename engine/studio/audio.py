@@ -30,11 +30,17 @@ def _aligned_track(proj: Project, sync: dict, cam, n: int, master: np.ndarray, l
     H = SR // 100; y = np.zeros(n, np.float32); cov = np.zeros(n // H + 1, bool)
     B, X, W, S = 20 * SR, SR // 100, 3 * SR, int(0.02 * SR)
     ramp = np.linspace(0, 1, X, dtype=np.float32)
+    from .sync import trusted
     for k, f in enumerate(cam.files):
         s = sync["files"][f]
+        if not trusted(s):                               # couldn't be lined up: never play it out of sync
+            log(f"audio mix: {Path(f).name} left out (it couldn't be lined up with the cameras)")
+            continue
         wav = media.extract_audio(f, proj.work_dir / "audio" / f"mic_{cam.id}_{k:02d}.wav", sr=SR, fmt="pcm_f32le")
         _, x = media.read_wav(wav)
-        a = max(0, int(np.ceil(s["offset"] * SR)) + X + S); b = min(n, int((s["offset"] + len(x) / SR * (1 + s["slope"])) * SR) - X - S)
+        v0, v1 = s.get("valid", [0.0, len(x) / SR])        # only the stretch the sync check actually confirmed
+        a = max(0, int(np.ceil((s["offset"] + v0 * (1 + s["slope"])) * SR)) + X + S)
+        b = min(n, int((s["offset"] + min(v1, len(x) / SR) * (1 + s["slope"])) * SR) - X - S)
         blocks = list(range(a, b, B))
         # model shift per block (master index - file index), then refine by local correlation (+-20 ms)
         d0 = [int(round(((n0 + min(n0 + B, b)) / 2 / SR - ((n0 + min(n0 + B, b)) / 2 / SR - s["offset"]) / (1 + s["slope"])) * SR)) for n0 in blocks]
@@ -86,7 +92,8 @@ def main_span(proj: Project, sync: dict) -> tuple[float, float] | None:
     s = main_source(proj)
     if s is None or s not in proj.audio_tracks:
         return None
-    rs = [sync["files"][f] for f in s.files if f in sync["files"]]
+    from .sync import trusted
+    rs = [sync["files"][f] for f in s.files if f in sync["files"] and trusted(sync["files"][f])]
     if not rs:
         return None
     a = min(r["offset"] for r in rs); b = max(r["offset"] + r["duration"] * (1 + r["slope"]) for r in rs)
@@ -107,6 +114,9 @@ def mix_cameras(proj: Project, sync: dict, path: np.ndarray, segs, log=print) ->
             return out
         _, m = media.read_wav(src)
         y, cv = _aligned_track(proj, sync, main, len(m), m, log)
+        if cv.mean() < 0.5:                             # the chosen recording mostly couldn't be lined up
+            log(f"audio: {main.id} covers only {cv.mean()*100:.0f}% in sync - using camera {proj.master.id}'s sound instead")
+            return src
         log(f"audio: main audio = {main.id} ({Path(main.files[0]).name}) only, as chosen - covers {cv.mean()*100:.0f}% of the cameras' time")
         media.write_wav(out, SR, y)
         return out

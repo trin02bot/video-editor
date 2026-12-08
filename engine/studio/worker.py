@@ -485,7 +485,10 @@ def handle(job):
             outputs = {}
         else:
             if job["kind"] == "redo":
-                pipeline.invalidate(proj, params.get("stage", "edit"))
+                if params.get("stage") == "resync":     # re-line-up only the recordings whose sync failed, then remix + re-render
+                    proj.resync = True                  # done at the start of pipeline.run, so it shows in the job log
+                else:
+                    pipeline.invalidate(proj, params.get("stage", "edit"))
             delivered: set = set()
             if params.get("trailer_styles"):          # e.g. previews of new trailer looks
                 proj.outputs.trailer_styles = params["trailer_styles"]

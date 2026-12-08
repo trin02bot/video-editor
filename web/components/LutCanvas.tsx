@@ -11,7 +11,7 @@ export default function LutCanvas({ video, lut }: { video: React.RefObject<HTMLV
 
   useEffect(() => {
     const c = cv.current; if (!c || gl.current) return;
-    const g = c.getContext("webgl2", { premultipliedAlpha: false, preserveDrawingBuffer: false });
+    const g = c.getContext("webgl2", { premultipliedAlpha: false, preserveDrawingBuffer: true });
     if (!g) { ok.current = false; return; }
     const sh = (t: number, src: string) => { const s = g.createShader(t)!; g.shaderSource(s, src); g.compileShader(s); return s; };
     const p = g.createProgram()!;
@@ -43,7 +43,6 @@ export default function LutCanvas({ video, lut }: { video: React.RefObject<HTMLV
     const v0 = video.current;
     if (!lut || !v0) return;
     // the browser may put video on its own layer above the page; while previewing, the graded canvas is the picture
-    v0.style.opacity = "0";
     let raf = 0, last = "";
     const draw = () => {
       raf = requestAnimationFrame(draw);
@@ -64,9 +63,13 @@ export default function LutCanvas({ video, lut }: { video: React.RefObject<HTMLV
         g.texImage2D(g.TEXTURE_2D, 0, g.RGB, g.RGB, g.UNSIGNED_BYTE, v);
       } catch { ok.current = false; c.style.display = "none"; v.style.opacity = ""; return; }   // video can't be read: show it ungraded
       g.viewport(0, 0, pw, ph); g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+      c.dataset.look = String(lut.length);
+      v.style.opacity = "0";                          // only once the graded picture is really there
     };
     draw();
-    return () => { cancelAnimationFrame(raf); v0.style.opacity = ""; };
+    const kick = () => { last = ""; };               // a seek or first frame: draw it even while paused
+    v0.addEventListener("seeked", kick); v0.addEventListener("loadeddata", kick);
+    return () => { cancelAnimationFrame(raf); v0.style.opacity = ""; v0.removeEventListener("seeked", kick); v0.removeEventListener("loadeddata", kick); };
   }, [lut, video]);
 
   return <canvas ref={cv} aria-hidden style={{ position: "absolute", pointerEvents: "none", display: lut && ok.current ? "block" : "none" }} />;

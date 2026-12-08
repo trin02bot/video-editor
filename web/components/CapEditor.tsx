@@ -239,7 +239,7 @@ export default function CapEditor({ lut, src, keep, fps, shots, removals, onRemo
       {/* preview */}
       <div className="cap-preview" onClick={() => (v.current?.paused ? v.current?.play() : v.current?.pause())}>
         <div ref={preview} className="cap-frame">
-        <video ref={v} playsInline preload="metadata" crossOrigin="anonymous" src={src} style={{ width: "100%", aspectRatio: "16 / 9", display: "block", background: "#000" }} />
+        <video ref={v} playsInline preload="auto" crossOrigin="anonymous" src={src} style={{ width: "100%", aspectRatio: "16 / 9", display: "block", background: "#000" }} />
         <LutCanvas video={v} lut={lut ?? null} />
         {tagShown && (() => {
           const live = tagPos && tagPos.i === tagShown.i ? tagPos : null; const p = spot(tagShown.g);

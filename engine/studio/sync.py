@@ -181,8 +181,42 @@ def file_at(sync: dict, cam_id: str, t0: float, t1: float, margin: float = 0.5) 
         if s["camera"] != cam_id or not trusted(s):
             continue
         v0, v1 = s.get("valid", [0.0, s["duration"]])
+        pe = media.picture_end(f) if Path(f).exists() else None
+        if pe is not None:                                # a camera: only where it actually has picture
+            v1 = min(v1, pe)
         a = s["offset"] + v0 * (1 + s["slope"]) + margin
         b = s["offset"] + v1 * (1 + s["slope"]) - margin
         if t0 >= a and t1 <= b:
             return f, (t0 - s["offset"]) / (1 + s["slope"])
     return None
+
+
+def picture_span(proj: Project, sync: dict) -> tuple[float, float] | None:
+    """First and last master moment any camera has picture."""
+    lo, hi = None, None
+    for c in proj.cameras:
+        for f in c.files:
+            s = sync["files"].get(f)
+            if not s or not trusted(s):
+                continue
+            v0, v1 = s.get("valid", [0.0, s["duration"]])
+            pe = media.picture_end(f) if Path(f).exists() else None
+            if pe is not None:
+                v1 = min(v1, pe)
+            a = s["offset"] + v0 * (1 + s["slope"]); b = s["offset"] + v1 * (1 + s["slope"])
+            lo = a if lo is None else min(lo, a); hi = b if hi is None else max(hi, b)
+    return (lo, hi) if lo is not None else None
+
+
+def coverage(sync: dict, cam_id: str) -> list[tuple[float, float]]:
+    """Master-time spans where a camera has usable footage (picture, for cameras)."""
+    out = []
+    for f, s in sync["files"].items():
+        if s["camera"] != cam_id or not trusted(s):
+            continue
+        v0, v1 = s.get("valid", [0.0, s["duration"]])
+        pe = media.picture_end(f) if Path(f).exists() else None
+        if pe is not None:
+            v1 = min(v1, pe)
+        out.append((s["offset"] + v0 * (1 + s["slope"]), s["offset"] + v1 * (1 + s["slope"])))
+    return sorted(out)

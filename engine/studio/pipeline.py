@@ -136,6 +136,13 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
             removals = sorted(removals + [(0.0, a)]); S.log(f"edit: episode starts when the main audio starts ({a:.1f}s into the cameras)")
         if dur - b > 0.5:
             removals = sorted(removals + [(b, dur)]); S.log(f"edit: episode ends when the main audio ends ({dur - b:.1f}s of camera footage after it)")
+    pic = sync.picture_span(proj, sy) if proj.limit is None else None
+    if pic:                                           # never run past the picture: sound-only tails are trimmed
+        dur = sy["master"]["duration"]
+        if pic[0] > 0.5:
+            removals = sorted(removals + [(0.0, pic[0])]); S.log(f"edit: no camera has picture for the first {pic[0]:.1f}s - starting where the picture starts")
+        if dur - pic[1] > 0.5:
+            removals = sorted(removals + [(pic[1], dur)]); S.log(f"edit: no camera has picture for the last {dur - pic[1]:.1f}s - ending where the picture ends")
     _drop_cut_clips(proj, removals, S.log)
     for a, b in removals:
         S.log(f"edit: removing {a:.2f}-{b:.2f}s ({b-a:.1f}s)")

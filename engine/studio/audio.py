@@ -311,6 +311,10 @@ def _loudnorm(src: Path, dst: Path, I: float, tp: float, pre_filter: str = "") -
     r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(src), "-af", f"{chain}loudnorm=I={I}:TP={tp}:LRA=9:print_format=json", "-f", "null", "-"],
                        capture_output=True, text=True)
     j = json.loads(re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", r.stderr, re.S).group(0))
+    if not all(np.isfinite(float(j[k])) for k in ("input_i", "input_tp", "input_lra", "input_thresh")):
+        # silence (or near it): nothing to level - pass the sound through instead of failing the whole edit
+        run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-af", f"{chain}aresample={SR}", "-c:a", "pcm_f32le", str(dst)])
+        return
     meas = f"measured_I={j['input_i']}:measured_TP={j['input_tp']}:measured_LRA={j['input_lra']}:measured_thresh={j['input_thresh']}:offset={j['target_offset']}"
     tmp = dst.with_name(dst.stem + ".part.wav")
     run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-af", f"{chain}loudnorm=I={I}:TP={tp}:LRA=9:{meas}:linear=true,aresample={SR}",

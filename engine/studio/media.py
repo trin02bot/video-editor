@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from functools import lru_cache
 from pathlib import Path
@@ -27,6 +28,25 @@ def _rate(r) -> float:
         return 0.0
 
 
+@lru_cache(maxsize=512)
+def sound_level(path: str) -> float:
+    """Average loudness (dBFS) of a file's sound, sampled at a few points; -inf with no sound track or silence."""
+    try:
+        i = probe(path)
+    except Exception:
+        return float("-inf")
+    if not i.get("has_audio"):
+        return float("-inf")
+    d = i.get("a_duration") or i["duration"]; vals = []
+    for frac in (0.2, 0.5, 0.8):
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-ss", f"{d * frac:.1f}", "-t", "20", "-i", path, "-vn",
+                            "-af", "volumedetect", "-f", "null", "-"], capture_output=True, text=True)
+        m = re.search(r"mean_volume: (-?[\d.]+|-inf) dB", r.stderr)
+        if m and m.group(1) != "-inf":
+            vals.append(float(m.group(1)))
+    return max(vals) if vals else float("-inf")
+
+
 @lru_cache(maxsize=4096)
 def picture_end(path: str) -> float | None:
     """Seconds of picture in a file, measured on its sound's clock (what sync uses); None for sound-only files.
@@ -37,7 +57,7 @@ def picture_end(path: str) -> float | None:
         return None
     if not i.get("width"):
         return None
-    return max(0.0, i["v_start"] + i["v_duration"] - i["a_start"]) if i.get("a_duration") is not None else i["v_duration"]
+    return max(0.0, i["v_start"] + i["v_duration"] - i["a_start"]) if i.get("has_audio") else i["v_duration"]
 
 
 @lru_cache(maxsize=4096)
@@ -46,7 +66,7 @@ def av_offset(path: str) -> float:
     the sound, which starts at sample 0 of the extracted audio; picture is sought from the file's start. When a
     camera writes sound a little after (or before) its first frame, the picture must be shifted by this much."""
     i = probe(path)
-    return round(i["a_start"] - i["f_start"], 4) if i.get("a_duration") is not None else 0.0
+    return round(i["a_start"] - i["f_start"], 4) if i.get("has_audio") else 0.0
 
 
 def probe(path: str) -> dict:
@@ -63,7 +83,7 @@ def probe(path: str) -> dict:
     return {
         "v_start": f(v, "start_time") or 0.0, "a_start": f(a, "start_time") or 0.0,
         "f_start": float(d["format"].get("start_time") or 0.0) if d["format"].get("start_time") not in (None, "N/A") else 0.0,
-        "a_duration": f(a, "duration"),
+        "a_duration": f(a, "duration"), "has_audio": bool(a),
         # phones and screen recorders often write variable frame rate: nominal and average rates disagree
         "vfr": bool(v) and _rate(v.get("avg_frame_rate")) > 0 and abs(_rate(v.get("avg_frame_rate")) - fps) / max(fps, 1) > 0.002,
         "v_duration": vdur or float(d["format"]["duration"]),

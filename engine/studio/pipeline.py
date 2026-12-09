@@ -7,7 +7,7 @@ import shutil
 import time
 from pathlib import Path
 
-from . import audit, audio, deliver, faces, llm, multicam, render, shorts, speakers, sync, titles, trailer, transcribe, thumbnail
+from . import audit, audio, media, deliver, faces, llm, multicam, render, shorts, speakers, sync, titles, trailer, transcribe, thumbnail
 from .config import Project
 from .media import FPS
 
@@ -101,6 +101,40 @@ def _drop_cut_clips(proj: Project, removals, log) -> None:
             log(f"{pre} clips: {len(clips) - len(keep)} contained cut content - dropped")
 
 
+def _quick(proj: Project) -> bool:
+    """No full episode wanted (e.g. just a trailer or clips): run the light version of the edit."""
+    return not proj.outputs.full_episode
+
+
+def _pick_sound(proj: Project, log) -> None:
+    """The camera marked as the main sound recorded silence (mic off, wrong input, no sound track): use the
+    camera that did record sound, instead of syncing everything against silence and failing later."""
+    m = proj.master
+    lvl = max((media.sound_level(str(f)) for f in m.files), default=float("-inf"))
+    if lvl > -55:
+        return
+    best, bl = None, lvl
+    for c in proj.cameras:
+        if c is m:
+            continue
+        l = max((media.sound_level(str(f)) for f in c.files), default=float("-inf"))
+        if l > bl + 6:
+            best, bl = c, l
+    if best is None:
+        log(f"audio: camera {m.id}'s sound is very quiet ({lvl:.0f} dB) and no other camera is louder - using it anyway"); return
+    log(f"audio: camera {m.id} has no usable sound ({lvl:.0f} dB) - using camera {best.id}'s sound ({bl:.0f} dB) as the main sound")
+    m.master_audio = False; best.master_audio = True
+    sj = proj.work_dir / "sync.json"
+    try:
+        stale = sj.exists() and json.loads(sj.read_text())["master"]["file"] != best.files[0]
+    except Exception:
+        stale = True
+    if stale:                                          # everything built on the silent track is redone on the real one
+        for n in ("master16.wav", "master16.json", "master48.wav", "master48.json"):
+            (proj.work_dir / "audio" / n).unlink(missing_ok=True)
+        invalidate(proj, "sync")
+
+
 def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     S = Status(proj, on_output); want = lambda s: only is None or s in only
     if getattr(proj, "resync", False):                  # "fix the sound sync": re-line-up failed recordings, remix, re-render
@@ -111,6 +145,9 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     W, Hh = proj.out_size
     if int(proj.outputs.resolution) >= 2160 and W < 3840:
         S.log("episode: 4K requested but not every camera recorded 4K - delivering 1080p")
+    _pick_sound(proj, S.log)
+    if _quick(proj) and proj.whisper_model == "medium.en":
+        proj.whisper_model = "small.en"               # trailer/clips only: the words just pick moments - faster model
     S.stage("sync"); sy = sync.run(proj, S.log)
     if proj.limit:                                    # preview window: must lie inside the recording
         dur = sy["master"]["duration"]

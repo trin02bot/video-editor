@@ -501,6 +501,12 @@ def handle(job):
         publish(job, proj, outputs)
         update("jobs", job["id"], status="done", progress=1.0, finished_at="now()")
         update("projects", job["project_id"], status="review")
+        if job["kind"] == "inspect" and not proj.outputs.full_episode:
+            # just a trailer / clips: no episode to review camera-by-camera, so start straight after the camera check
+            prev = [j for j in select("jobs", project_id=job["project_id"]) if j["kind"] in ("full", "redo", "preview")]
+            if not prev:
+                insert("jobs", project_id=job["project_id"], kind="full", params={"auto": True})
+                print("inspect: trailer/clips only - edit started automatically", flush=True)
         if job["kind"] in ("full", "redo"):            # delivered: start the raw-footage deletion countdown
             cleanup.schedule(job["project_id"], http)
             if not params.get("only") or "episode" in params["only"]:   # a new version is waiting for the client's review

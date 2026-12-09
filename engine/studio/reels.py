@@ -27,7 +27,7 @@ import numpy as np
 from PIL import Image
 
 from . import reel_templates as rt
-from . import score
+from . import media, score
 
 W, H, FPS, SR = 1080, 1920, 30, 48000
 DEFAULTS = {"trim": True, "zoom": True, "opening": True, "captions": True, "emphasis": True, "music": True,
@@ -61,7 +61,7 @@ def probe(src: str) -> dict:
 
 
 def audio16(src: str, dst: Path) -> np.ndarray:
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src, "-vn", "-ac", "1", "-ar", "16000", str(dst)], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src] + media.amap(src) + ["-ac", "1", "-ar", "16000", str(dst)], check=True)
     raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(dst), "-f", "f32le", "-"], capture_output=True, check=True).stdout
     return np.frombuffer(raw, np.float32)
 
@@ -419,7 +419,7 @@ def run(src: str, work: Path, out_dir: Path, name: str, reel: dict, kit: dict, m
     for i, (a, b, z) in enumerate(pieces):
         w, h, x0, y0 = crop_for(info, fc, a, b, z)
         fcx.append(f"[0:v]trim={a:.3f}:{b:.3f},setpts=PTS-STARTPTS,crop={w}:{h}:{x0}:{y0},scale={W}:{H}:flags=lanczos,setsar=1,fps={FPS}[v{i}]")
-        fcx.append(f"[0:a]atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS,afade=t=in:d=0.012,afade=t=out:st={max(0, b - a - 0.012):.3f}:d=0.012[a{i}]")
+        fcx.append(f"[0:a:{media.best_audio(src) or 0}]atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS,afade=t=in:d=0.012,afade=t=out:st={max(0, b - a - 0.012):.3f}:d=0.012[a{i}]")
         vl.append(f"[v{i}][a{i}]")
     fcx.append("".join(vl) + f"concat=n={len(pieces)}:v=1:a=1[vc][ac]")
     fcx.append("[ac]loudnorm=I=-14:TP=-1.5:LRA=9,aresample=48000,aformat=channel_layouts=stereo[ao]")

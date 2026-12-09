@@ -53,13 +53,21 @@ def invalidate(proj: Project, stage: str) -> None:
                 p.unlink()
 
 
-def _settings_changed(proj: Project, log) -> None:
+def _settings_changed(proj: Project, log) -> None:  # noqa: C901
     """Drop caches whose inputs changed since the last run (output size changes every crop; mic mode the audio)."""
     f = proj.work_dir / "settings.json"
     now = {"size": list(proj.out_size), "mix": proj.audio.mix, "look": proj.outputs.look, "look_strength": round(float(proj.outputs.look_strength), 2),
            "tracks": [[t.id, t.person] for t in proj.audio_tracks], "main": proj.audio.main or "",
            "who": [[c.id, c.order, c.frontal] for c in proj.cameras], "audio_v": 3, "clean": 1}
+    tracks = {Path(x).name: k for c in list(proj.cameras) + list(proj.audio_tracks) for x in c.files
+              if (k := media.best_audio(str(x))) is not None}     # files with more than one sound track
+    if tracks:
+        now["atrack"] = tracks
     old = json.loads(f.read_text()) if f.exists() else now
+    if (old.get("atrack") or {}) != (now.get("atrack") or {}):
+        log("settings: using each file's real sound track (some files carry more than one) - re-extracting sound and re-syncing")
+        shutil.rmtree(proj.work_dir / "audio", ignore_errors=True); invalidate(proj, "sync")
+        old = {**old, "audio_v": now["audio_v"]}
     if f.exists() and old.get("audio_v") != now["audio_v"]:   # channel handling changed: re-extract audio + re-sync
         log("settings: improved audio channel handling - re-extracting sound and re-syncing")
         shutil.rmtree(proj.work_dir / "audio", ignore_errors=True); invalidate(proj, "sync")

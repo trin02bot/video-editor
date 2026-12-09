@@ -53,7 +53,7 @@ def run(proj, log=print) -> None:
     for i, (name, f) in enumerate(srcs):
         log(f"check {name} ({Path(f).name}): {_fmt(f)}")
         tmp = a / f"check_{i:02d}.wav"
-        media.run(["ffmpeg", "-v", "error", "-y", "-i", str(f), "-vn", "-t", "600", "-c:a", "pcm_f32le", "-ar", "48000", str(tmp)])
+        media.run(["ffmpeg", "-v", "error", "-y", "-i", str(f)] + media.amap(str(f)) + ["-t", "600", "-c:a", "pcm_f32le", "-ar", "48000", str(tmp)])
         sr, x = media.read_wav(tmp)
         if x.ndim > 1:
             for ch in range(x.shape[1]):

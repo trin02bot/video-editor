@@ -29,6 +29,48 @@ def _rate(r) -> float:
 
 
 @lru_cache(maxsize=512)
+def audio_streams(path: str) -> list[dict]:
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index,codec_name,channels",
+                        "-of", "json", path], capture_output=True, text=True)
+    try:
+        return json.loads(r.stdout).get("streams", [])
+    except Exception:
+        return []
+
+
+def _level(path: str, k: int | None, at: float) -> float | None:
+    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-ss", f"{at:.1f}", "-t", "20", "-i", path]
+    cmd += (["-map", f"0:a:{k}"] if k is not None else ["-vn"]) + ["-af", "volumedetect", "-f", "null", "-"]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    m = re.search(r"mean_volume: (-?[\d.]+) dB", r.stderr)
+    return float(m.group(1)) if m else None
+
+
+@lru_cache(maxsize=512)
+def best_audio(path: str) -> int | None:
+    """Which audio track to use. Phones can carry two (e.g. a normal track plus an iPhone Spatial Audio track that
+    decodes to silence): every track is measured and the loudest one that really decodes wins. None = the only one."""
+    st = audio_streams(path)
+    if len(st) <= 1:
+        return None
+    d = probe(path).get("a_duration") or probe(path)["duration"]
+    best, bl = 0, float("-inf")
+    for k in range(len(st)):
+        vals = [v for v in (_level(path, k, d * f) for f in (0.25, 0.5, 0.75)) if v is not None]
+        lvl = max(vals) if vals else float("-inf")
+        print(f"audio tracks: {Path(path).name} track {k} ({st[k].get('codec_name')}, {st[k].get('channels')} ch): {lvl:.0f} dB", flush=True)
+        if lvl > bl:
+            best, bl = k, lvl
+    return best
+
+
+def amap(path: str) -> list[str]:
+    """ffmpeg args that select the right audio track (see best_audio)."""
+    k = best_audio(path)
+    return ["-map", f"0:a:{k}"] if k is not None else ["-vn"]
+
+
+@lru_cache(maxsize=512)
 def sound_level(path: str) -> float:
     """Average loudness (dBFS) of a file's sound, sampled at a few points; -inf with no sound track or silence."""
     try:
@@ -37,13 +79,8 @@ def sound_level(path: str) -> float:
         return float("-inf")
     if not i.get("has_audio"):
         return float("-inf")
-    d = i.get("a_duration") or i["duration"]; vals = []
-    for frac in (0.2, 0.5, 0.8):
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-ss", f"{d * frac:.1f}", "-t", "20", "-i", path, "-vn",
-                            "-af", "volumedetect", "-f", "null", "-"], capture_output=True, text=True)
-        m = re.search(r"mean_volume: (-?[\d.]+|-inf) dB", r.stderr)
-        if m and m.group(1) != "-inf":
-            vals.append(float(m.group(1)))
+    d = i.get("a_duration") or i["duration"]; k = best_audio(path)
+    vals = [v for v in (_level(path, k, d * f) for f in (0.2, 0.5, 0.8)) if v is not None]
     return max(vals) if vals else float("-inf")
 
 
@@ -101,7 +138,8 @@ def downmix(src: str) -> str:
     silence that later gets boosted into pure room noise), and a dead or near-silent channel adds hiss.
     So: measure ~10 minutes, drop channels 20+ dB below the loudest, flip any that run opposite to it,
     then average what's left."""
-    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=channels",
+    k = best_audio(src) or 0
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", f"a:{k}", "-show_entries", "stream=channels",
                         "-of", "csv=p=0", src], capture_output=True, text=True)
     try:
         ch = int(r.stdout.strip().split(",")[0])
@@ -109,7 +147,7 @@ def downmix(src: str) -> str:
         ch = 1
     if ch <= 1:
         return "pan=mono|c0=c0"
-    p = subprocess.run(["ffmpeg", "-v", "error", "-i", src, "-vn", "-t", "600", "-ar", "8000", "-f", "f32le", "-"],
+    p = subprocess.run(["ffmpeg", "-v", "error", "-i", src] + amap(src) + ["-t", "600", "-ar", "8000", "-f", "f32le", "-"],
                        capture_output=True)
     x = np.frombuffer(p.stdout, np.float32)
     if len(x) < ch * 8000:
@@ -128,7 +166,7 @@ def downmix(src: str) -> str:
 def extract_audio(src: str, dst: Path, sr: int = 16000, mono: bool = True, fmt: str = "pcm_s16le") -> Path:
     if not dst.exists():
         tmp = dst.with_name(dst.stem + ".part" + dst.suffix)      # never leave a half-written file under the real name
-        cmd = ["ffmpeg", "-v", "error", "-y", "-i", src, "-vn"]
+        cmd = ["ffmpeg", "-v", "error", "-y", "-i", src] + amap(src)
         if mono:
             cmd += ["-af", downmix(src)]
         run(cmd + ["-ar", str(sr), "-c:a", fmt, str(tmp)])

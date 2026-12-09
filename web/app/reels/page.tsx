@@ -48,7 +48,9 @@ export default function Reels() {
     supabase.from("members").select("org_id").limit(1).single().then(({ data }) => setOrg(data?.org_id ?? ""));
     supabase.from("brand_kits").select("id, show_name, accent").order("created_at").then(({ data }) => {
       const ks = (data ?? []) as Kit[]; setKits(ks);
-      const saved = localStorage.getItem("reels.kit"); if (saved && ks.some((k) => k.id === saved)) setKit(saved);
+      let saved: string | null = new URLSearchParams(location.search).get("kit");    // coming from an episode upload: same show
+      if (!saved) { try { saved = localStorage.getItem("reels.kit"); } catch { /* storage blocked */ } }
+      if (saved && ks.some((k) => k.id === saved)) setKit(saved);
     });
     load();
   }, [uid]);

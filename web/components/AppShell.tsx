@@ -42,8 +42,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
     <div className="shell with-rail">
       <aside className="rail" aria-label="Studio navigation">
         <a href={here("/")} aria-label={`${APP_NAME} home`} className="rail-logo"><Logo /></a>
-        <a className="btn rail-upload" href={here("/projects/new")}><Icon name="upload" size={16} />Upload episode</a>
-        <a className="btn ghost rail-upload" href={here("/reels")}><Icon name="film" size={16} />Upload reels</a>
+        <a className="btn rail-upload" href={here("/upload")}><Icon name="upload" size={16} />Upload</a>
         <nav aria-label="Main" className="rail-nav">
           {nav.map((n) => <a key={n.label} href={n.href} className={n.on ? "active" : ""} aria-current={n.on ? "page" : undefined}>{n.label}</a>)}
         </nav>
@@ -61,7 +60,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
             {nav.map((n) => <a key={n.label} href={n.href} className={n.on ? "active" : ""} aria-current={n.on ? "page" : undefined}>{n.label}</a>)}
           </nav>
           <span className="spacer" />
-          <a className="btn" href={here("/projects/new")} aria-label="Upload episode"><Icon name="plus" size={18} /><span className="only-desktop" style={{ display: "inline" }}>Upload episode</span></a>
+          <a className="btn" href={here("/upload")} aria-label="Upload"><Icon name="plus" size={18} /><span className="only-desktop" style={{ display: "inline" }}>Upload</span></a>
           <div ref={box} style={{ position: "relative", marginLeft: 12 }}>
             <button className="avatar" aria-label="Account menu" aria-expanded={open} onClick={() => setOpen(!open)}>{initials}</button>
             {open && (

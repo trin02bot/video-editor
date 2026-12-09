@@ -1,6 +1,7 @@
 "use client";
 import { here } from "@/lib/base";
 import { useEffect, useState } from "react";
+import { DEFAULT_MAKE, makeSummary, outputsFor, parseMake, type MakeId } from "@/lib/make";
 import { APP_NAME } from "@/lib/brand";
 import { supabase } from "@/lib/supabase";
 import { uploadResumable } from "@/lib/upload";
@@ -80,6 +81,13 @@ export default function NewProject() {
   const [busy, setBusy] = useState(false); const [err, setErr] = useState("");
   const [over, setOver] = useState<string | null>(null);
   const [created, setCreated] = useState<string | null>(null);
+  const [make, setMake] = useState<MakeId[]>(DEFAULT_MAKE);           // chosen on /upload: what to make from this footage
+  const [then, setThen] = useState("");
+  useEffect(() => {
+    const q = new URLSearchParams(location.search);
+    const m = parseMake(q.get("make")); if (m) setMake(m.filter((x) => x !== "reels"));
+    setThen(q.get("then") ?? "");
+  }, []);
 
   // closing the tab mid-upload stops it: warn first
   useEffect(() => {
@@ -125,7 +133,7 @@ export default function NewProject() {
       }
       const { data: proj, error } = await supabase.from("projects").insert({
         org_id: org, brand_kit_id: kitId, name: f.name, episode_label: f.episode_label, guest_line: f.guest_line,
-        guest_subline: f.guest_subline, status: "uploading", created_by: uid,
+        guest_subline: f.guest_subline, status: "uploading", created_by: uid, outputs: outputsFor(make),
       }).select().single();
       if (error) throw error;
       setCreated(proj.id); pid = proj.id;
@@ -150,7 +158,7 @@ export default function NewProject() {
       await supabase.from("projects").update({ status: "ready" }).eq("id", proj.id);
       // first job: fetch any linked footage and detect faces so the people can be mapped to each camera
       await supabase.from("jobs").insert({ project_id: proj.id, kind: "inspect" });
-      location.href = here(`/projects/${proj.id}`);
+      location.href = here(`/projects/${proj.id}${then === "reels" ? "?then=reels" : ""}`);
     } catch (e: unknown) {
       setBusy(false);
       const m = e instanceof Error ? e.message : String(e);
@@ -181,7 +189,13 @@ export default function NewProject() {
     <>
       <div className="eyebrow">New project</div>
       <h1>Upload your <em>show.</em></h1>
-      <p className="muted" style={{ marginTop: 0 }}>Add every camera angle and any separate audio. Upload files, or paste Google Drive / Dropbox links. {APP_NAME} syncs the cameras and sound, cuts and color grades the episode, and builds your trailer, clips and captions.</p>
+      <p className="muted" style={{ marginTop: 0 }}>Add every camera angle and any separate audio. Upload files, or paste Google Drive / Dropbox links. {APP_NAME} syncs the cameras and sound, then makes what you picked.</p>
+      <div className="make-sum" aria-label="What you're making">
+        <span className="dim" style={{ fontSize: 13 }}>Making:</span>
+        {makeSummary(make).map((n) => <span key={n} className="chip">{n}</span>)}
+        {then === "reels" && <span className="chip">Edited phone reels (next)</span>}
+        <a href={here(`/upload?make=${[...make, ...(then === "reels" ? ["reels"] : [])].join(",")}${f.kit ? `&kit=${f.kit}` : ""}`)} style={{ fontSize: 13, marginLeft: 4 }}>Change</a>
+      </div>
 
       <h2><span className="step">01</span>Episode <em>details.</em></h2>
       <div className="card">

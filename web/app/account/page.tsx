@@ -6,7 +6,7 @@ import { useAuth } from "@/components/useAuth";
 import { ConnectedAccounts } from "@/components/Publishing";
 import Icon from "@/components/Icon";
 import { loadAccount, price, type Account } from "@/lib/account";
-import { APP_NAME, SUPPORT_EMAIL } from "@/lib/brand";
+import { APP_NAME, SUPPORT_EMAIL, BILLING_PORTAL_URL } from "@/lib/brand";
 
 type Invite = { code: string; plan: string; uses_left: number; note: string; created_at: string };
 
@@ -38,7 +38,7 @@ export default function AccountPage() {
     if (studio.trim() && studio !== a!.org.name) await supabase.rpc("set_org_name", { n: studio });
     setSaved("Saved"); setTimeout(() => setSaved(""), 1500); refresh();
   }
-  const upgradeHref = (planName: string) =>
+  const upgradeHref = (planName: string) => BILLING_PORTAL_URL ||
     `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`${APP_NAME}: upgrade to ${planName}`)}&body=${encodeURIComponent(`Hi, I'd like to move ${a!.org.name} to the ${planName} plan.\n\nAccount: ${a!.email}`)}`;
   async function makeInvite() {
     const code = Array.from(crypto.getRandomValues(new Uint8Array(6))).map((b) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 32]).join("");
@@ -98,7 +98,10 @@ export default function AccountPage() {
           );
         })}
       </div>
-      <p className="dim" style={{ fontSize: 13 }}>Online payment is coming soon. For now, Upgrade sends us an email and we’ll switch your plan the same day.</p>
+      <p className="dim" style={{ fontSize: 13 }}>
+        {BILLING_PORTAL_URL ? <>Change plans, update your card or cancel in <a href={BILLING_PORTAL_URL}>billing</a>. Sign in there with the email you paid with.</>
+          : <>To change plans, Upgrade sends us an email and we&rsquo;ll switch your plan the same day.</>}
+      </p>
 
       {a.org.is_platform_admin && (<>
         <h2>Invite <em>clients.</em></h2>

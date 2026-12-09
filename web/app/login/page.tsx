@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import Logo from "@/components/Logo";
 import { Powered } from "@/components/AppShell";
-import { APP_NAME, SUPPORT_EMAIL } from "@/lib/brand";
+import { APP_NAME, SUPPORT_EMAIL, PRICING_URL } from "@/lib/brand";
 
 type Mode = "in" | "up" | "forgot";
 
@@ -31,10 +31,10 @@ export default function Login() {
       if (mode === "up") {
         const code = invite.trim().toUpperCase();
         const { data: valid } = await supabase.rpc("invite_valid", { c: code });
-        if (!valid) return say("That invite code isn't valid or has already been used.");
+        if (!valid) return say("That sign-up code isn't valid or has already been used.");
         const res = await supabase.auth.signUp({ email, password,
           options: { emailRedirectTo: abs(`/`), data: { full_name: name.trim(), invite: code } } });
-        if (res.error) return say(/INVITE_REQUIRED|Database error/.test(res.error.message) ? "That invite code isn't valid or has already been used." : res.error.message);
+        if (res.error) return say(/INVITE_REQUIRED|Database error/.test(res.error.message) ? "That sign-up code isn't valid or has already been used." : res.error.message);
         if (!res.data.session) return say("Check your email to confirm your account.", true);
         location.href = here("/"); return;
       }
@@ -56,13 +56,13 @@ export default function Login() {
         <h1 style={{ fontSize: 34 }}>{title}</h1>
         <p className="muted" style={{ marginTop: 0 }}>
           {mode === "forgot" ? "Enter your email and we'll send you a link to set a new password."
-            : mode === "up" ? `${APP_NAME} is invite-only for now. Enter the invite code you were given.`
+            : mode === "up" ? <>Enter the sign-up code you received after choosing a plan. No code yet? <a href={PRICING_URL}>See plans</a>.</>
               : `Video editing, engineered. Upload your cameras; ${APP_NAME} syncs, cuts and delivers the show.`}
         </p>
         {mode === "up" && (<>
           <label htmlFor="name">Your name</label>
           <input id="name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} required />
-          <label htmlFor="invite">Invite code</label>
+          <label htmlFor="invite">Sign-up code</label>
           <input id="invite" className="mono" value={invite} onChange={(e) => setInvite(e.target.value.toUpperCase())} required autoCapitalize="characters" />
         </>)}
         <label htmlFor="email">Email</label>

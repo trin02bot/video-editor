@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import Logo from "./Logo";
 import Icon from "./Icon";
-import { APP_NAME, POWERED_BY, SUPPORT_EMAIL } from "@/lib/brand";
+import { APP_NAME, POWERED_BY, SUPPORT_EMAIL, PRICING_URL, BILLING_PORTAL_URL } from "@/lib/brand";
 
 export function Powered() {
   return <div className="powered"><span>Powered by <b>{POWERED_BY}</b></span></div>;
@@ -17,7 +17,20 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const [email, setEmail] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [open, setOpen] = useState(false);
+  const [inactive, setInactive] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  // Studios whose subscription has ended (plan 'inactive') see a block screen instead of the app.
+  useEffect(() => {
+    if (!email) { setInactive(false); return; }
+    (async () => {
+      const { data: u } = await supabase.auth.getUser();
+      if (!u.user) return;
+      const { data: m } = await supabase.from("members").select("org_id").eq("user_id", u.user.id).limit(1).maybeSingle();
+      if (!m) return;
+      const { data: o } = await supabase.from("organizations").select("plan, is_platform_admin").eq("id", m.org_id).single();
+      setInactive(!!o && o.plan === "inactive" && !o.is_platform_admin);
+    })();
+  }, [email]);
   useEffect(() => {
     supabase.auth.getUser().then(({ data }) => { setEmail(data.user?.email ?? null); setName((data.user?.user_metadata?.full_name as string) ?? ""); });
     const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => { setEmail(s?.user?.email ?? null); setName((s?.user?.user_metadata?.full_name as string) ?? ""); });
@@ -29,6 +42,20 @@ export default function AppShell({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => setOpen(false), [path]);
   if (path === "/login" || path === "/reset" || path.startsWith("/r/")) return <div className="shell">{children}</div>;
+  if (inactive) return (
+    <div className="shell" style={{ display: "grid", placeItems: "center", minHeight: "100vh", padding: 24 }}>
+      <div className="card" style={{ maxWidth: 480, padding: 32, borderRadius: 28 }}>
+        <Logo size={36} />
+        <h1 style={{ fontSize: 30, marginTop: 18 }}>Your subscription isn&rsquo;t active</h1>
+        <p className="muted">Your {APP_NAME} plan has ended, so the studio is paused. Your shows and files are kept. Choose a plan to pick up where you left off.</p>
+        <div className="row" style={{ gap: 10, flexWrap: "wrap", marginTop: 18 }}>
+          <a className="btn" href={BILLING_PORTAL_URL || PRICING_URL}>{BILLING_PORTAL_URL ? "Manage billing" : "See plans"}</a>
+          <a className="btn ghost" href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`${APP_NAME} subscription`)}`}>Contact us</a>
+          <button className="quiet" onClick={async () => { await supabase.auth.signOut(); location.href = here("/login"); }}>Sign out</button>
+        </div>
+      </div>
+    </div>
+  );
   const initials = (name || email || "?").split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
   const nav = [
     { href: "/", label: "Studio", on: path === "/" },

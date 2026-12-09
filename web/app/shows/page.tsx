@@ -90,7 +90,7 @@ export default function Shows() {
         <div className="card" style={{ textAlign: "center", padding: 48, marginTop: 28 }}>
           <h2 style={{ marginTop: 0 }}>Upload your first episode</h2>
           <p className="muted">Add your camera files (or Drive / Dropbox links). {APP_NAME} syncs them, edits the episode and makes your trailer, clips and captions.</p>
-          <a className="btn" href={here("/projects/new")}><Icon name="upload" />Upload episode</a>
+          <a className="btn" href={here("/upload")}><Icon name="upload" />Upload</a>
         </div>
       )}
       {!eps && <p className="muted" style={{ marginTop: 28 }}>Loading your shows…</p>}
@@ -120,7 +120,7 @@ export default function Shows() {
                 </a>
               );
             })}
-            <a href={s.id ? `/projects/new?kit=${s.id}` : "/projects/new"} className="ep-new"><span><Icon name="plus" size={26} /><br />New episode</span></a>
+            <a href={here(s.id ? `/upload?kit=${s.id}` : "/upload")} className="ep-new"><span><Icon name="plus" size={26} /><br />New episode</span></a>
           </div>
         </section>
       ))}

@@ -24,6 +24,8 @@ import type { Tag } from "@/components/VideoEditor";
 import LowerThirds, { type LTStyle } from "@/components/LowerThirds";
 import LookPicker, { lookLabel } from "@/components/LookPicker";
 import SyncReport from "@/components/SyncReport";
+import MakePicker from "@/components/MakePicker";
+import NextReels from "@/components/NextReels";
 
 const KIND_LABEL: Record<string, string> = {
   episode: "Full episode", part: "Full-quality parts", trailer: "Trailer", short: "Shorts",
@@ -299,6 +301,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
 
   return (
     <>
+      <NextReels kit={p.brand_kit_id} />
       {/* header */}
       <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-end", gap: 18 }}>
         <div style={{ minWidth: 0 }}>
@@ -572,6 +575,10 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
               <div>
                 <button className="ghost" disabled={gone || working} onClick={() => queue("inspect")}>Re-check faces</button>
                 <p className="dim" style={{ fontSize: 13, margin: "6px 0 0" }}>{gone || working ? blockReason : "Run the camera check again, for example after replacing a camera file."}</p>
+              </div>
+              <div style={{ gridColumn: "1 / -1" }}>
+                <MakePicker outputs={(p.outputs ?? {}) as Record<string, unknown>} disabled={gone}
+                  onChange={(o) => saveProject({ outputs: o })} />
               </div>
               <div style={{ gridColumn: "1 / -1" }}>
                 <SyncReport jobs={jobs} disabled={working || gone} onFix={() => queue("redo", { stage: "resync" })} />
@@ -973,6 +980,10 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
               <div>
                 <button className="ghost" disabled={gone || working} onClick={() => queue("inspect")}>Re-check faces</button>
                 <p className="dim" style={{ fontSize: 13, margin: "6px 0 0" }}>{gone || working ? blockReason : "Run the camera check again, for example after replacing a camera file."}</p>
+              </div>
+              <div style={{ gridColumn: "1 / -1" }}>
+                <MakePicker outputs={(p.outputs ?? {}) as Record<string, unknown>} disabled={gone}
+                  onChange={(o) => saveProject({ outputs: o })} />
               </div>
               <div style={{ gridColumn: "1 / -1" }}>
                 <SyncReport jobs={jobs} disabled={working || gone} onFix={() => queue("redo", { stage: "resync" })} />

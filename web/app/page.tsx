@@ -82,11 +82,11 @@ export default function Studio() {
       <p className="muted" style={{ marginTop: 0 }}>Upload footage, get every file back. Everything in the studio is below.</p>
 
       <section className="upload-hero" aria-label="Upload">
-        <a href={here("/projects/new")} className="up-tile">
+        <a href={here("/upload")} className="up-tile">
           <span className="up-icon"><Icon name="upload" size={26} /></span>
-          <span><strong>Upload an episode</strong><span className="dim">Multicam podcast or show, 4K OK, or a Google Drive / Dropbox link. You get the episode, trailer, clips, captions, transcript, carousel, newsletter and post copy.</span></span>
+          <span><strong>Upload footage</strong><span className="dim">Pick what you want back (episode, trailer, clips, captions, thumbnails, content pack, edited reels) and we'll ask for the right footage.</span></span>
         </a>
-        <a href={here("/reels")} className="up-tile">
+        <a href={here("/upload?make=reels")} className="up-tile">
           <span className="up-icon"><Icon name="film" size={26} /></span>
           <span><strong>Upload reels</strong><span className="dim">Phone videos, up to 20 at once. Each comes back cut, captioned and branded with an opening.</span></span>
         </a>

@@ -150,20 +150,56 @@ def render_segments(proj: Project, sync: dict, gains: dict, edl: list[dict], seg
 
     import hashlib
 
+    def cover(i):
+        """A shot whose camera has no picture for all of it (the camera stopped early, a gap between its files):
+        use another camera that has the whole shot, full frame; otherwise the shot's own camera with its nearest
+        frame held over the gap. Never fails the render over a few missing seconds."""
+        s = edl[i]; cam = s["shot"].split(":")[0]; t0, t1 = s["k0"] / FPS, s["k1"] / FPS
+        if file_at(sync, cam, t0, t1, margin=0.0):
+            return s
+        for c in [proj.master] + [c for c in proj.cameras if c.id != proj.master.id]:
+            fa = file_at(sync, c.id, t0, t1, margin=0.0)
+            if fa and c.id != cam:
+                i2 = media.probe(fa[0]); w, h = i2["width"], i2["height"]
+                cw, ch = (w, round(w * out_h / out_w)) if w * out_h <= h * out_w else (round(h * out_w / out_h), h)
+                cw -= cw % 2; ch -= ch % 2
+                print(f"render: shot {i} ({cam}, {t0:.1f}-{t1:.1f}s) has no picture - using camera {c.id}", flush=True)
+                return {**s, "shot": c.id, "crop": [(w - cw) // 2, (h - ch) // 2, cw, ch]}
+        # nobody has the whole shot: find the part this camera does have and hold its edge frame over the rest
+        from .sync import coverage
+        best = max(((max(a, t0), min(b, t1)) for a, b in coverage(sync, cam)), key=lambda r: r[1] - r[0], default=None)
+        if best and best[1] - best[0] >= 2.0 / FPS:
+            h0 = int(np.ceil((best[0] - t0) * FPS)); h1 = int(np.floor((best[1] - t0) * FPS))
+            if h1 - h0 >= 2:
+                print(f"render: shot {i} ({cam}) has picture only for {best[0]:.1f}-{best[1]:.1f}s of {t0:.1f}-{t1:.1f}s - holding the nearest frame", flush=True)
+                return {**s, "hold": [h0, h1]}
+        print(f"render: shot {i} ({t0:.1f}-{t1:.1f}s) has no picture on any camera - black", flush=True)
+        return {**s, "black": True}
+
     def one(i):
-        s = edl[i]; n = s["k1"] - s["k0"]
+        s = edl[i] = cover(i); n = s["k1"] - s["k0"]
         # named by content, not position: after a cut, unchanged shots are reused instead of re-rendered
         fa = file_at(sync, s["shot"].split(":")[0], s["k0"] / FPS, s["k1"] / FPS, margin=0.0)
         fix = ([media.av_offset(fa[0]), bool(media.probe(fa[0]).get("vfr"))] if fa else [])
         fix = fix if fix and (fix[0] or fix[1]) else []
         key = json.dumps([s["shot"], s["k0"], s["k1"], s["crop"], gains.get(s["shot"].split(":")[0]),
                           cam_grade(proj, s["shot"].split(":")[0]), out_w, out_h, extra_vf, ENC[4], ENC[6]]
-                         + ([s["tag"]] if s.get("tag") else []) + ([{"avfix": fix}] if fix else []), sort_keys=True)
+                         + ([s["tag"]] if s.get("tag") else []) + ([{"avfix": fix}] if fix else [])
+                         + ([{"hold": s["hold"]}] if s.get("hold") else []) + (["black"] if s.get("black") else []), sort_keys=True)
         f = seg_dir / f"{hashlib.sha1(key.encode()).hexdigest()[:20]}.mp4"
         if f.exists() and f.stat().st_size > 0 and _frames(f) == n:
             return f
         cam = s["shot"].split(":")[0]
-        inp, pre = source_args(proj, sync, cam, s["k0"], s["k1"])
+        if s.get("black"):
+            run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=black:s={out_w}x{out_h}:r={FPS}", "-frames:v", str(n),
+                 "-vf", "setsar=1,format=yuv420p"] + (ENC_4K if out_h >= 2160 else ENC) + [str(f)])
+            return f
+        hold = s.get("hold")
+        if hold:                                          # render the covered part, clone its first/last frame outward
+            inp, pre = source_args(proj, sync, cam, s["k0"] + hold[0], s["k0"] + hold[1])
+            pre += f"tpad=start_mode=clone:start={hold[0]}:stop_mode=clone:stop=-1,"
+        else:
+            inp, pre = source_args(proj, sync, cam, s["k0"], s["k1"])
         x, y, w, h = s["crop"]
         g = [1.0, 1.0, 1.0] if untouched(proj) else gains.get(cam, [1, 1, 1])
         col = "" if g == [1.0, 1.0, 1.0] else f"format=gbrp,colorchannelmixer=rr={g[0]:.3f}:gg={g[1]:.3f}:bb={g[2]:.3f},"

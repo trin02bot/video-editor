@@ -28,6 +28,19 @@ def _rate(r) -> float:
 
 
 @lru_cache(maxsize=4096)
+def picture_end(path: str) -> float | None:
+    """Seconds of picture in a file, measured on its sound's clock (what sync uses); None for sound-only files.
+    Cameras often keep recording sound a little after the picture stops (or the reverse)."""
+    try:
+        i = probe(path)
+    except Exception:
+        return None
+    if not i.get("width"):
+        return None
+    return max(0.0, i["v_start"] + i["v_duration"] - i["a_start"]) if i.get("a_duration") is not None else i["v_duration"]
+
+
+@lru_cache(maxsize=4096)
 def av_offset(path: str) -> float:
     """Seconds from the file's start to its first sound sample. Sync (and so the master timeline) is measured on
     the sound, which starts at sample 0 of the extracted audio; picture is sought from the file's start. When a

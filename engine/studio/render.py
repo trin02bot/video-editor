@@ -124,6 +124,79 @@ def cam_grade(proj: Project, cam: str, look: bool = True) -> str:
     return corr + lut
 
 
+PROXY = os.environ.get("STUDIO_PROXY", "1") != "0"     # render from 1080p copies of 4K footage
+
+
+def _color_tags(f: str) -> dict:
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                        "stream=pix_fmt,color_range,color_primaries,color_transfer,color_space", "-of", "json", f],
+                       capture_output=True, text=True)
+    try:
+        return (json.loads(r.stdout).get("streams") or [{}])[0]
+    except ValueError:
+        return {}
+
+
+_proxy_lock = __import__("threading").Lock()
+_proxy_locks: dict = {}
+_proxies: dict = {}
+
+
+def proxy(proj: Project, f: str, out_w: int, out_h: int) -> tuple[str, float]:
+    """A smaller copy of a 4K camera file sized for this output (same timing, sound, bit depth and color tags),
+    made once and reused by every render. Decoding 4K is most of the render time; shots are then cut from the
+    copy. Returns (file, scale); (f, 1.0) when the source is already small or the copy can't be trusted."""
+    if not PROXY:
+        return f, 1.0
+    info = media.probe(f)
+    w, h = info["width"], info["height"]
+    s = max(out_w / max(w, 1), out_h / max(h, 1))
+    if not w or s > 0.7:                                 # not worth it (or would lose detail the output needs)
+        return f, 1.0
+    pw, ph = round(w * s / 2) * 2, round(h * s / 2) * 2
+    import hashlib
+    st = Path(f).stat()
+    key = hashlib.sha1(json.dumps([str(Path(f).resolve()), st.st_size, int(st.st_mtime), pw, ph]).encode()).hexdigest()[:16]
+    with _proxy_lock:
+        lk = _proxy_locks.setdefault(key, __import__("threading").Lock())
+    with lk:
+        if key in _proxies:
+            return _proxies[key]
+        d = proj.work_dir / "proxy"; d.mkdir(exist_ok=True)
+        out = d / f"{key}.mp4"; ok = d / f"{key}.ok"
+        res = (f, 1.0)
+        try:
+            if not ok.exists():
+                c = _color_tags(f)
+                deep = any(b in (c.get("pix_fmt") or "") for b in ("10", "12"))
+                tags = []
+                for opt, k in (("-color_primaries", "color_primaries"), ("-color_trc", "color_transfer"),
+                               ("-colorspace", "color_space"), ("-color_range", "color_range")):
+                    if c.get(k) and c[k] not in ("unknown", "reserved"):
+                        tags += [opt, c[k]]
+                print(f"render: making a {pw}x{ph} working copy of {Path(f).name} ({w}x{h}) so the edit renders faster", flush=True)
+                run(["ffmpeg", "-v", "error", "-y"] + (["-hwaccel", "cuda"] if HWDEC else []) + ["-i", f,
+                     "-map", "0:v:0", "-map", "0:a?", "-c:a", "copy", "-vsync", "passthrough",
+                     "-vf", f"scale={pw}:{ph}:flags=lanczos", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14",
+                     "-pix_fmt", "yuv420p10le" if deep else (c.get("pix_fmt") if c.get("pix_fmt", "").startswith("yuvj") else "yuv420p"),
+                     "-x264-params", "keyint=30:min-keyint=1"] + tags + ["-map_metadata", "0", str(out)])
+                p = media.probe(str(out))
+                rel = lambda i: i["v_start"] - i["f_start"]
+                same = (abs(rel(p) - rel(info)) < 0.002 and abs(p["v_duration"] - info["v_duration"]) < 0.1
+                        and abs(p["fps"] - info["fps"]) < 0.01 and p["full_range"] == info["full_range"])
+                if not same:
+                    print(f"render: working copy of {Path(f).name} doesn't line up with the original - using the original", flush=True)
+                    out.unlink(missing_ok=True)
+                else:
+                    ok.write_text("1")
+            if ok.exists() and out.exists():
+                res = (str(out), pw / w)
+        except Exception as e:                           # never fail a render over the speed-up
+            print(f"render: no working copy for {Path(f).name} ({e}) - using the original", flush=True)
+        _proxies[key] = res
+        return res
+
+
 def source_args(proj: Project, sync: dict, cam_id: str, k0: int, k1: int) -> tuple[list[str], str]:
     """ffmpeg input args + pre-filter that yield frames for master frames [k0,k1) of a camera."""
     t0, t1 = k0 / FPS, k1 / FPS
@@ -201,6 +274,12 @@ def render_segments(proj: Project, sync: dict, gains: dict, edl: list[dict], seg
         else:
             inp, pre = source_args(proj, sync, cam, s["k0"], s["k1"])
         x, y, w, h = s["crop"]
+        pf, sc = proxy(proj, inp[-1], out_w, out_h)
+        if sc < 1.0 and w * sc >= out_w * 0.999 and h * sc >= out_h * 0.999:   # copy still has every pixel the shot needs
+            inp = inp[:-1] + [pf]
+            x, y = int(x * sc), int(y * sc)
+            w, h = max(2, int(w * sc) // 2 * 2), max(2, int(h * sc) // 2 * 2)
+            w, h = min(w, round(media.probe(pf)["width"]) - x), min(h, round(media.probe(pf)["height"]) - y)
         g = [1.0, 1.0, 1.0] if untouched(proj) else gains.get(cam, [1, 1, 1])
         col = "" if g == [1.0, 1.0, 1.0] else f"format=gbrp,colorchannelmixer=rr={g[0]:.3f}:gg={g[1]:.3f}:bb={g[2]:.3f},"
         base = col
@@ -227,6 +306,15 @@ def render_segments(proj: Project, sync: dict, gains: dict, edl: list[dict], seg
                 if k == len(tries) - 1:
                     raise
         return f
+    if PROXY:                                            # make the working copies up front, all cameras at once
+        srcs = set()
+        for s in edl:
+            fa = file_at(sync, s["shot"].split(":")[0], s["k0"] / FPS, s["k1"] / FPS, margin=0.0)
+            if fa:
+                srcs.add(fa[0])
+        if srcs:
+            with ThreadPoolExecutor(len(srcs)) as ex:
+                list(ex.map(lambda f: proxy(proj, f, out_w, out_h), sorted(srcs)))
     done = 0; files = [None] * len(edl)
     with ThreadPoolExecutor(WORKERS) as ex:
         for i, f in zip(range(len(edl)), ex.map(one, range(len(edl)))):

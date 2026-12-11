@@ -108,6 +108,35 @@ def keyframes(path: str, cache: Path | None = None) -> tuple[np.ndarray, np.ndar
     return t, m
 
 
+def recorded_at(path: str) -> float | None:
+    """When recording started (epoch seconds) from the file's own metadata - phones stamp it to the second."""
+    import json as _j
+    from datetime import datetime
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags:stream_tags", "-of", "json", path], capture_output=True, text=True)
+    try:
+        d = _j.loads(r.stdout or "{}")
+    except Exception:
+        return None
+    tags = dict(d.get("format", {}).get("tags", {}))
+    for st in d.get("streams", []):
+        for k, v in (st.get("tags") or {}).items():
+            tags.setdefault(k, v)
+    for k in ("com.apple.quicktime.creationdate", "creation_time"):
+        v = tags.get(k)
+        if not v:
+            continue
+        try:
+            v = v.replace("Z", "+00:00")
+            if len(v) > 5 and v[-5] in "+-" and v[-3] != ":":
+                v = v[:-2] + ":" + v[-2:]
+            t = datetime.fromisoformat(v).timestamp()
+            if t > 1e9:
+                return t
+        except ValueError:
+            continue
+    return None
+
+
 def window(path: str, start: float, dur: float) -> np.ndarray:
     """Movement per frame at 30 fps for [start, start+dur) of the picture clock."""
     p = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0.0, start):.3f}", "-t", f"{dur:.3f}", "-i", path, "-an", "-vf",
@@ -121,6 +150,48 @@ def place(master_files: list[str], master_starts: list[float], f: str, work: Pat
     the master timeline (master time 0 = the master's sound sample 0)."""
     name = Path(f).name
     bad = {"offset": 0.0, "slope": 0.0, "residual_ms": float("nan"), "peak": 0.0, "ok": False, "by": "picture"}
+    dur_b = float(media.probe(f).get("v_duration") or media.probe(f)["duration"])
+    m_file = lambda tm: next(((mf, tm - (master_starts[k] - media.av_offset(mf))) for k, mf in reversed(list(enumerate(master_files)))
+                              if master_starts[k] - media.av_offset(mf) <= tm), (master_files[0], tm))
+
+    def fine(lag: float, srch: float, n: int) -> dict | None:
+        """n sections of 15 s at 30 fps, each searched +-srch around lag (master time of B picture 0)."""
+        pts = []
+        for tb in np.linspace(20, max(21, dur_b - 40), n):
+            seg = window(f, tb, 15.0)
+            mf, tm = m_file(lag + tb - srch)
+            ref = window(mf, tm, 15.0 + 2 * srch)
+            if len(seg) < FPS * 10 or len(ref) < len(seg) + FPS:
+                continue
+            a, b = _norm(ref, FPS), _norm(seg, FPS)
+            cc = np.correlate(a, b, "valid"); k = int(np.argmax(cc))
+            if cc[k] / (np.median(np.abs(cc)) + 1e-9) > 3:
+                pts.append((tb, lag - srch + k / FPS))
+        if len(pts) < 3:
+            return None
+        P = np.array(pts); med = np.median(P[:, 1]); keep = np.abs(P[:, 1] - med) <= 2.5 / FPS
+        if keep.sum() < 3:
+            return None
+        sl, of = (np.polyfit(P[keep, 0], P[keep, 1], 1) if np.ptp(P[keep, 0]) > 300 else (0.0, float(np.median(P[keep, 1]))))
+        if abs(sl) > 5e-4:
+            sl, of = 0.0, float(np.median(P[keep, 1]))
+        resid = float(np.abs(P[keep, 1] - (of + sl * P[keep, 0])).max() * 1000)
+        if resid > 70.0:
+            return None
+        offset = of + media.av_offset(f)                        # B sound clock = picture time - av_offset
+        log(f"  lined up by picture: offset {offset:.3f}s, {int(keep.sum())}/{len(P)} sections agree within {resid:.0f} ms")
+        return {"offset": float(offset), "slope": float(sl), "residual_ms": resid, "peak": float(keep.sum()),
+                "ok": True, "valid": [0.0, dur_b], "by": "picture"}
+
+    # fastest: both files carry the time recording started - the offset to within a second or two, no decoding
+    tm0, tb0 = recorded_at(master_files[0]), recorded_at(f)
+    if tm0 and tb0 and abs(tb0 - tm0) < 6 * 3600:
+        guess = master_starts[0] - media.av_offset(master_files[0]) + (tb0 - tm0)
+        log(f"  recording times say {Path(f).name} starts at {guess:.1f}s - checking it against the picture")
+        r = fine(guess, 3.0, 5)
+        if r:
+            return r
+        log("  the recording times were off - searching the whole show instead")
     R = 2.0                                                     # coarse grid, samples per second
     # coarse: keyframe movement of both, on a 2 Hz grid, searched across the whole show
     def grid(t, m, t0, n):
@@ -143,30 +214,8 @@ def place(master_files: list[str], master_starts: list[float], f: str, work: Pat
     log(f"  rough match: B starts at {lag:.1f}s on the main camera (match strength {peak:.1f})")
     if peak < 5:
         log(f"  {name}: the pictures don't move together clearly enough - left out of the edit"); return {**bad, "peak": peak}
-    # fine: six 20 s sections at 30 fps, each searched +-2 s around the rough match
-    dur_b = float(bt.max()); pts = []
-    m_file = lambda tm: next(((mf, tm - (master_starts[k] - media.av_offset(mf))) for k, mf in enumerate(master_files)
-                              if master_starts[k] - media.av_offset(mf) <= tm), (master_files[0], tm))
-    for tb in np.linspace(20, max(21, dur_b - 40), 6):
-        seg = window(f, tb, 20.0)
-        mf, tm = m_file(lag + tb - 2.0)
-        ref = window(mf, tm, 24.0)
-        if len(seg) < FPS * 15 or len(ref) < len(seg) + FPS * 2:
-            continue
-        a, b = _norm(ref, FPS), _norm(seg, FPS)
-        cc = np.correlate(a, b, "valid"); k = int(np.argmax(cc))
-        if cc[k] / (np.median(np.abs(cc)) + 1e-9) > 3:
-            pts.append((tb, lag - 2.0 + k / FPS))               # master time of B picture time tb, minus tb
-    if len(pts) < 3:
-        log(f"  {name}: only {len(pts)} sections matched closely - left out of the edit"); return {**bad, "peak": peak}
-    P = np.array(pts); med = np.median(P[:, 1]); keep = np.abs(P[:, 1] - med) <= 2.5 / FPS
-    if keep.sum() < 3:
-        log(f"  {name}: sections disagree - left out of the edit"); return {**bad, "peak": peak}
-    sl, of = (np.polyfit(P[keep, 0], P[keep, 1], 1) if np.ptp(P[keep, 0]) > 300 else (0.0, float(np.median(P[keep, 1]))))
-    if abs(sl) > 5e-4:
-        sl, of = 0.0, float(np.median(P[keep, 1]))
-    resid = float(np.abs(P[keep, 1] - (of + sl * P[keep, 0])).max() * 1000)
-    offset = of + media.av_offset(f)                            # B sound clock = picture time - av_offset
-    log(f"  lined up by picture: offset {offset:.3f}s, {int(keep.sum())}/{len(P)} sections agree within {resid:.0f} ms")
-    return {"offset": float(offset), "slope": float(sl), "residual_ms": resid, "peak": float(peak),
-            "ok": resid <= 70.0, "valid": [0.0, dur_b], "by": "picture"}
+    r = fine(lag, 2.0, 6)
+    if r:
+        return r
+    log(f"  {name}: sections didn't agree closely enough - left out of the edit")
+    return {**bad, "peak": peak}

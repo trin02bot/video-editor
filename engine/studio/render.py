@@ -124,7 +124,10 @@ def cam_grade(proj: Project, cam: str, look: bool = True) -> str:
     return corr + lut
 
 
-PROXY = os.environ.get("STUDIO_PROXY", "1") != "0"     # render from 1080p copies of 4K footage
+# Render from 1080p copies of 4K footage. Off by default: making the copies decodes every camera in full, which
+# costs more than a multicam render (one camera at a time) saves. Worth it only when the same footage is
+# rendered many times over (STUDIO_PROXY=1).
+PROXY = os.environ.get("STUDIO_PROXY", "0") == "1"
 
 
 def _color_tags(f: str) -> dict:

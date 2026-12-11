@@ -150,8 +150,9 @@ def proxy(proj: Project, f: str, out_w: int, out_h: int) -> tuple[str, float]:
         return f, 1.0
     info = media.probe(f)
     w, h = info["width"], info["height"]
-    s = max(out_w / max(w, 1), out_h / max(h, 1))
-    if not w or s > 0.7:                                 # not worth it (or would lose detail the output needs)
+    # one 1080p-class copy per file, shared by every render (preview, episode, trailer, shorts)
+    s = 1080 / max(min(w, h), 1)
+    if not w or s > 0.7:                                 # already small: not worth it
         return f, 1.0
     pw, ph = round(w * s / 2) * 2, round(h * s / 2) * 2
     import hashlib

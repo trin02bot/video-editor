@@ -216,7 +216,8 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
                 shots.append([cam, n])
         tf.write_text(json.dumps({"fps": FPS, "keep": keep, "tags": titles.describe(tags, keep), "shots": shots})); S.output("timeline", str(tf))
     out = {}
-    first_run = not any(proj.out_dir.glob(f"{proj.name}*.mp4"))   # a re-render already has an episode to watch
+    # a re-render already has an episode to watch (each job writes to its own out/<job> folder: look in all of them)
+    first_run = not any(proj.out_dir.glob(f"{proj.name}*.mp4")) and not any(proj.out_dir.parent.glob(f"*/{proj.name}*.mp4"))
     if proj.limit is None and want("episode") and proj.outputs.full_episode and first_run and not (proj.out_dir / f"{proj.name}.mp4").exists():
         try:                                          # first look: a quick low-res cut, minutes after the edit is decided
             S.log("first look: making a quick low-res rough cut while the full-quality episode renders")

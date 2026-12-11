@@ -141,6 +141,10 @@ def recheck(proj: Project, log=print) -> bool:
         b16 = media.extract_audio(f, aud / f"sync_{cid}_{k:02d}_16.wav")
         _, B16 = media.read_wav(b16)
         res["files"][f].update(place(M4, M16, B16, Path(f).name, log))
+        if not res["files"][f]["ok"]:
+            m = proj.master
+            starts = [res["files"][x]["offset"] for x in m.files]
+            res["files"][f].update(_by_picture(proj, m.files, starts, cid, f, log))
     out.write_text(json.dumps(res, indent=1))
     return True
 
@@ -171,8 +175,24 @@ def run(proj: Project, log=print) -> dict:
             b16 = media.extract_audio(f, aud / f"sync_{cid}_{k:02d}_16.wav")
             _, B16 = media.read_wav(b16)
             res["files"][f] = {"camera": cid, "duration": media.probe(f)["duration"], **place(M4, M16, B16, Path(f).name, log)}
+            if not res["files"][f]["ok"]:
+                res["files"][f].update(_by_picture(proj, m.files, starts, cid, f, log))
     out.write_text(json.dumps(res, indent=1))
     return res
+
+
+def _by_picture(proj: Project, master_files, starts, cid, f, log) -> dict:
+    """A camera whose sound can't be lined up (no mic, mic off, silent track): line it up by its picture."""
+    cams = {c.id for c in proj.cameras}
+    if cid not in cams or media.picture_end(f) is None or media.picture_end(master_files[0]) is None:
+        return {}
+    log(f"sync: lining up {Path(f).name} by its picture instead of its sound")
+    from . import vsync
+    try:
+        r = vsync.place(list(master_files), list(starts), f, proj.work_dir / "audio" / "motion", log)
+    except Exception as e:
+        log(f"  couldn't compare pictures ({e}) - left out of the edit"); return {}
+    return r if r.get("ok") else {}
 
 
 def file_at(sync: dict, cam_id: str, t0: float, t1: float, margin: float = 0.5) -> tuple[str, float] | None:

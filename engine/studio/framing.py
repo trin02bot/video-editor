@@ -60,13 +60,25 @@ def _lead(fc, proj, cam, pid, t0, t1) -> float:
     return 0.42 if m[0] < np.mean(others) else 0.58
 
 
-def crop(proj: Project, fc: dict, shot: str, t0: float, t1: float, out_w: int | None = None) -> list[int] | None:
-    """16:9 crop [x, y, w, h] in source pixels, or None if the shot can't be framed cleanly here.
-    out_w: output width the crop is scaled to (default: the episode's); limits enlargement to 1.75x."""
+def crop(proj: Project, fc: dict, shot: str, t0: float, t1: float, out_w: int | None = None, out_h: int | None = None) -> list[int] | None:
+    """Crop [x, y, w, h] in source pixels with the output's shape (16:9, or 9:16 for a vertical episode), or None
+    if the shot can't be framed cleanly here. out_w/out_h: the frame the crop is scaled to (default: the episode's;
+    out_w alone means 16:9); limits enlargement to 1.75x. Never stretches: the crop always has the output's shape."""
     cam, kind, ppl = parse(shot)
     W, H = _src(proj, cam)
+    if out_w is None:
+        out_w, out_h = proj.out_size
+    elif out_h is None:
+        out_h = round(out_w * 9 / 16)
+    A = out_h / out_w                                      # height per unit of width
     if kind == "wide":
-        return [0, 0, W, H]
+        if abs(W * A - H) <= 2:                            # camera already has the output's shape
+            return [0, 0, W, H]
+        w, h = (W, W * A) if W * A <= H else (H / A, H)
+        w = int(w) // 2 * 2; h = int(h) // 2 * 2
+        ys = [m[1] * H for m in (F.median_pos(fc, cam, p, t0, t1)[0] for p in proj.cam(cam).order) if m is not None]
+        cy = float(np.mean(ys)) if ys else H * 0.4         # keep the people in frame when cutting a band out
+        return [int((W - w) / 2), int(min(max(cy - h * 0.45, 0), H - h)), w, h]
     pos = [F.median_pos(fc, cam, p, t0, t1) for p in ppl]
     if any(m is None or sd > 0.03 for m, sd in pos):
         return None                      # person not found, or camera moved during the shot
@@ -87,7 +99,11 @@ def crop(proj: Project, fc: dict, shot: str, t0: float, t1: float, out_w: int | 
     w = float(min(want, R - L, W))
     if w < min_w - 1:                    # 1 px tolerance: positions are float32
         return None
-    w = int(w) // 2 * 2; h = int(round(w * 9 / 16)) // 2 * 2
+    if w * A > H:                                      # a tall output from a short frame: height decides
+        w = H / A
+        if w < min_w - 1:
+            return None
+    w = int(w) // 2 * 2; h = min(int(round(w * A)) // 2 * 2, H // 2 * 2)
     x = cx - w * lead; x = min(max(x, L), R - w); x = int(min(max(x, 0), W - w))
     y = int(min(max(cy - h * 0.36, 0), H - h))
     return [x, y, w, h]

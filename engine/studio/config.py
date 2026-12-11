@@ -131,12 +131,15 @@ class Project:
     # ---- helpers
     @property
     def out_size(self) -> tuple[int, int]:
-        """Full-episode frame size. 4K only if every camera recorded at least 4K; never upscale a whole frame."""
-        if int(self.outputs.resolution) >= 2160:
-            from . import media
-            if all(media.probe(c.files[0])["height"] >= 2160 for c in self.cameras):
-                return 3840, 2160
-        return 1920, 1080
+        """Full-episode frame size. 4K only if every camera recorded at least 4K; never upscale a whole frame.
+        Vertical (9:16) when every camera filmed vertically, so a phone show keeps the shape it was filmed in."""
+        from . import media
+        info = [media.probe(c.files[0]) for c in self.cameras if c.files]
+        tall = bool(info) and all(i["height"] > i["width"] for i in info)
+        big = int(self.outputs.resolution) >= 2160 and all(min(i["width"], i["height"]) >= 2160 for i in info)
+        if tall:
+            return (2160, 3840) if big else (1080, 1920)
+        return (3840, 2160) if big else (1920, 1080)
 
     @property
     def master(self) -> Camera:

@@ -734,3 +734,46 @@ def title_card(proj: Project, fc, sync, tmp: Path, style: str = "cinematic") -> 
          + ",".join(lines) + f",{fin},fade=t=out:st=2.4:d=0.6,format=yuv420p[v]",
          "-map", "[v]", "-frames:v", "90", "-r", str(FPS)] + render.ENC + [str(out)])
     return out
+
+
+def build_vertical(proj: Project, path, segs, removals, episode: Path, keep, log=print) -> list[Path]:
+    """A 9:16 trailer for a show filmed vertically: the same best moments the trailer would use, cut from the
+    finished vertical episode (its color, sound and framing), then given the reels editorial treatment (kinetic
+    captions, layouts, brand colors) - native vertical instead of a horizontal design squeezed to fit."""
+    from . import deliver, reels
+    tmp = proj.work_dir / "trailer_v"; tmp.mkdir(exist_ok=True)
+    meta = proj.work_dir / "trailer" / "bites.json"; meta.parent.mkdir(exist_ok=True)
+    if meta.exists():
+        bites = json.loads(meta.read_text())
+    else:
+        lines = llm.transcript_lines(proj, segs, path)
+        bites = llm.pick_trailer(proj, lines, removals) or _fallback_bites(proj, segs, removals)
+        meta.write_text(json.dumps(bites, indent=1))
+    spans = []
+    for b in bites:
+        if b.get("start") is None or b.get("end") is None:
+            continue
+        a, e = deliver.map_time(float(b["start"]) - 0.15, keep), deliver.map_time(float(b["end"]) + 0.25, keep)
+        if a is not None and e is not None and e - a > 1.0:
+            spans.append((a, e))
+    if not spans:
+        log("trailer: no usable lines"); return []
+    parts = []
+    for i, (a, e) in enumerate(spans[:9]):
+        f = tmp / f"bite_{i:02d}.mp4"
+        run(["ffmpeg", "-v", "error", "-y", "-ss", f"{a:.3f}", "-i", str(episode), "-t", f"{e - a:.3f}",
+             "-vf", "fps=30,setsar=1,format=yuv420p", "-af", "afade=t=in:d=0.04,afade=t=out:st=" + f"{max(0, e - a - 0.08):.3f}:d=0.08",
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", str(f)])
+        parts.append(f)
+    lst = tmp / "list.txt"; lst.write_text("".join(f"file '{p}'\n" for p in parts))
+    src = tmp / "bites.mp4"
+    run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(src)])
+    B = proj.brand
+    kit = {"show_name": B.show_name, "accent": B.accent, "secondary": B.secondary, "ink": B.ink, "paper": B.paper,
+           "highlight": B.highlight, "fonts": B.fonts}
+    name = f"{proj.name}_Trailer"
+    r = reels.run(str(src), tmp / "reel", proj.out_dir, name, {"caption_style": "editorial"}, kit,
+                  whisper_model=proj.whisper_model, log=log)
+    f = (r.get("outputs") or {}).get("reel")
+    log(f"trailer: vertical 9:16 from {len(parts)} moments")
+    return [Path(f)] if f else []

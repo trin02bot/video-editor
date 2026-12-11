@@ -33,7 +33,8 @@ def _frame(video: Path, t: float) -> Image.Image | None:
 
 def _sharp(im: Image.Image) -> float:
     import cv2
-    g = cv2.cvtColor(np.asarray(im.resize((640, 360))), cv2.COLOR_RGB2GRAY)
+    from PIL import ImageOps
+    g = cv2.cvtColor(np.asarray(ImageOps.fit(im, (640, 360), centering=(0.5, 0.3))), cv2.COLOR_RGB2GRAY)
     return float(cv2.Laplacian(g, cv2.CV_64F).var()) * (0.6 + 0.4 * min(1.0, g.mean() / 110))
 
 
@@ -71,7 +72,8 @@ def _wrap(text: str, font: ImageFont.FreeTypeFont, width: int) -> list[str]:
 
 
 def compose(frame: Image.Image, text: str, highlight: str, accent: tuple, show: str, out: Path) -> Path:
-    fr = frame.resize((W, H))
+    from PIL import ImageOps
+    fr = ImageOps.fit(frame, (W, H), Image.LANCZOS, centering=(0.5, 0.3))   # crop to shape, never stretch
     mask = _mask(fr)
     # background: the same frame, blurred and darkened, with an accent wash on the text side
     bg = fr.filter(ImageFilter.GaussianBlur(18)).point(lambda v: int(v * 0.45))

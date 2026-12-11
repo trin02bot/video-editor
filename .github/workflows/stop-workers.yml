@@ -1,0 +1,36 @@
+name: Stop stray workers
+
+# Stops every running container of the Modal app (workers left running after their job was stopped).
+# Only run it when no real job is running: the dispatcher starts fresh workers for queued jobs within a minute.
+on:
+  workflow_dispatch:
+
+jobs:
+  stop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install modal
+      - name: stop containers
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: |
+          modal app list --json > a.json
+          modal container list --json > c.json
+          cat a.json c.json
+          python - <<'PY'
+          import json, subprocess
+          ids = {str(a.get("App ID") or a.get("app_id") or "") for a in json.load(open("a.json"))
+                 if "video-editor-studio" in json.dumps(a)} - {""}
+          print("app ids", ids)
+          cs = json.load(open("c.json"))
+          for c in cs:
+              cid = c.get("Container ID") or c.get("container_id") or c.get("id")
+              app = str(c.get("App Name") or c.get("App ID") or c)
+              if cid and ("video-editor-studio" in json.dumps(c) or any(i in json.dumps(c) for i in ids)):
+                  print("stopping", cid, app, flush=True)
+                  subprocess.run(["modal", "container", "stop", cid], check=False)
+          PY

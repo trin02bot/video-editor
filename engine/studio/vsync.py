@@ -83,60 +83,88 @@ def _xcorr(a: np.ndarray, b: np.ndarray) -> tuple[int, float]:
     return k, float(peak)
 
 
+def keyframes(path: str, cache: Path | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """(times, movement) from the file's keyframes only - phones write one about every second, and keyframes
+    decode without the frames between them, so a whole 4K show takes a minute or two instead of half an hour."""
+    if cache and cache.exists():
+        z = np.load(cache); return z["t"], z["m"]
+    r = subprocess.run(["ffprobe", "-v", "error", "-skip_frame", "nokey", "-select_streams", "v:0", "-show_entries",
+                        "frame=pts_time,best_effort_timestamp_time", "-of", "csv=p=0", path], capture_output=True, text=True)
+    ts = []
+    for ln in r.stdout.split():
+        v = [x for x in ln.split(",") if x and x != "N/A"]
+        if v:
+            ts.append(float(v[0]))
+    p = subprocess.run(["ffmpeg", "-v", "error", "-skip_frame", "nokey", "-i", path, "-an", "-vf", f"scale={W}:{H}:flags=area,format=gray",
+                        "-fps_mode", "passthrough", "-f", "rawvideo", "-"], capture_output=True)
+    fr = np.frombuffer(p.stdout[: len(p.stdout) // (W * H) * (W * H)], np.uint8).reshape(-1, H, W).astype(np.float32)
+    n = min(len(fr), len(ts))
+    t = np.array(ts[:n]) - (media.probe(path).get("f_start") or 0.0)
+    m = np.concatenate([[0.0], np.abs(np.diff(fr[:n], axis=0)).mean((1, 2))]) if n else np.zeros(0)
+    if cache:
+        cache.parent.mkdir(parents=True, exist_ok=True); np.savez(cache, t=t, m=m)
+    return t, m
+
+
+def window(path: str, start: float, dur: float) -> np.ndarray:
+    """Movement per frame at 30 fps for [start, start+dur) of the picture clock."""
+    p = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0.0, start):.3f}", "-t", f"{dur:.3f}", "-i", path, "-an", "-vf",
+                        f"fps={FPS},scale={W}:{H}:flags=area,format=gray", "-f", "rawvideo", "-"], capture_output=True)
+    fr = np.frombuffer(p.stdout[: len(p.stdout) // (W * H) * (W * H)], np.uint8).reshape(-1, H, W).astype(np.float32)
+    return np.concatenate([[0.0], np.abs(np.diff(fr, axis=0)).mean((1, 2))]).astype(np.float32) if len(fr) else np.zeros(0, np.float32)
+
+
 def place(master_files: list[str], master_starts: list[float], f: str, work: Path, log=print) -> dict:
     """Where camera file f sits on the master timeline, by picture. master_starts: each master file's start on
     the master timeline (master time 0 = the master's sound sample 0)."""
     name = Path(f).name
     bad = {"offset": 0.0, "slope": 0.0, "residual_ms": float("nan"), "peak": 0.0, "ok": False, "by": "picture"}
-    # master curve on the master timeline (picture shifted by each file's sound/picture offset)
-    parts = []
+    R = 2.0                                                     # coarse grid, samples per second
+    # coarse: keyframe movement of both, on a 2 Hz grid, searched across the whole show
+    def grid(t, m, t0, n):
+        g = np.zeros(n, np.float64)
+        if len(t) > 1:
+            g = np.interp(t0 + np.arange(n) / R, t, m, left=0.0, right=0.0)
+        return g
+    mt, mm = [], []
     for k, mf in enumerate(master_files):
-        mm = motion(mf, work / f"motion_master_{k:02d}.npy")
-        parts.append((master_starts[k] - media.av_offset(mf), mm))   # master time of picture frame 0
-    t_end = max(s + len(m) / FPS for s, m in parts)
-    t0m = min(s for s, _ in parts)
-    M = np.zeros(int((t_end - t0m) * FPS) + 1, np.float32)
-    for s, m in parts:
-        i = int(round((s - t0m) * FPS)); M[i:i + len(m)] = m[: len(M) - i]
-    B = motion(f, work / f"motion_{abs(hash(f)) % 10**8}.npy")
-    if len(B) < FPS * 30 or len(M) < FPS * 30:
+        t, m = keyframes(mf, work / f"kf_master_{k:02d}.npz")
+        mt.append(t + master_starts[k] - media.av_offset(mf)); mm.append(m)
+    mt, mm = np.concatenate(mt), np.concatenate(mm)
+    bt, bm = keyframes(f, work / f"kf_{abs(hash(f)) % 10**8}.npz")
+    if len(mt) < 30 or len(bt) < 30:
         log(f"  {name}: too short to line up by picture"); return bad
-    # coarse: whole show at 10 fps
-    Mc = _norm(M[: len(M) // 3 * 3].reshape(-1, 3).mean(1), 10); Bc = _norm(B[: len(B) // 3 * 3].reshape(-1, 3).mean(1), 10)
-    L, peak = _xcorr(Mc, Bc)
-    lag = L / 10.0                                          # master-curve time = B picture time + lag (on M's axis)
-    if peak < 6:
-        log(f"  {name}: the pictures don't move together clearly enough (match strength {peak:.1f}) - left out of the edit")
-        return {**bad, "peak": peak}
-    # fine: one-minute checkpoints at 30 fps, each searched +-1.5 s around the coarse lag
-    Mn, Bn = _norm(M, FPS), _norm(B, FPS)
-    pts = []
-    win, srch = 60 * FPS, int(1.5 * FPS)
-    for st in np.linspace(FPS * 10, len(B) - win - FPS * 10, num=max(3, min(12, len(B) // (FPS * 150)))):
-        st = int(st); seg = Bn[st:st + win]
-        c0 = int(round(st + lag * FPS)) - srch
-        ref = Mn[max(c0, 0):c0 + win + 2 * srch]
-        if c0 < 0 or len(ref) < win + 2 * srch or seg.std() < 0.2:
+    t0m = float(mt.min()); M = grid(mt, mm, t0m, int((mt.max() - t0m) * R) + 1)
+    B = grid(bt, bm, 0.0, int(bt.max() * R) + 1)
+    L, peak = _xcorr(_norm(M, R), _norm(B, R))
+    lag = t0m + L / R                                           # master time of B picture time 0, roughly
+    log(f"  rough match: B starts at {lag:.1f}s on the main camera (match strength {peak:.1f})")
+    if peak < 5:
+        log(f"  {name}: the pictures don't move together clearly enough - left out of the edit"); return {**bad, "peak": peak}
+    # fine: six 20 s sections at 30 fps, each searched +-2 s around the rough match
+    dur_b = float(bt.max()); pts = []
+    m_file = lambda tm: next(((mf, tm - (master_starts[k] - media.av_offset(mf))) for k, mf in enumerate(master_files)
+                              if master_starts[k] - media.av_offset(mf) <= tm), (master_files[0], tm))
+    for tb in np.linspace(20, max(21, dur_b - 40), 6):
+        seg = window(f, tb, 20.0)
+        mf, tm = m_file(lag + tb - 2.0)
+        ref = window(mf, tm, 24.0)
+        if len(seg) < FPS * 15 or len(ref) < len(seg) + FPS * 2:
             continue
-        cc = np.correlate(ref, seg, "valid"); k = int(np.argmax(cc))
-        sharp = cc[k] / (np.median(np.abs(cc)) + 1e-9)
-        if sharp > 3:
-            pts.append((st / FPS, (c0 + k - st) / FPS))
+        a, b = _norm(ref, FPS), _norm(seg, FPS)
+        cc = np.correlate(a, b, "valid"); k = int(np.argmax(cc))
+        if cc[k] / (np.median(np.abs(cc)) + 1e-9) > 3:
+            pts.append((tb, lag - 2.0 + k / FPS))               # master time of B picture time tb, minus tb
     if len(pts) < 3:
-        log(f"  {name}: only {len(pts)} picture checkpoints matched - left out of the edit"); return {**bad, "peak": peak}
-    P = np.array(pts)
-    med = np.median(P[:, 1]); keep = np.abs(P[:, 1] - med) <= 2.5 / FPS
+        log(f"  {name}: only {len(pts)} sections matched closely - left out of the edit"); return {**bad, "peak": peak}
+    P = np.array(pts); med = np.median(P[:, 1]); keep = np.abs(P[:, 1] - med) <= 2.5 / FPS
     if keep.sum() < 3:
-        log(f"  {name}: picture checkpoints disagree - left out of the edit"); return {**bad, "peak": peak}
-    sl, of = np.polyfit(P[keep, 0], P[keep, 1], 1) if np.ptp(P[keep, 0]) > 300 else (0.0, float(np.median(P[keep, 1])))
+        log(f"  {name}: sections disagree - left out of the edit"); return {**bad, "peak": peak}
+    sl, of = (np.polyfit(P[keep, 0], P[keep, 1], 1) if np.ptp(P[keep, 0]) > 300 else (0.0, float(np.median(P[keep, 1]))))
     if abs(sl) > 5e-4:
         sl, of = 0.0, float(np.median(P[keep, 1]))
     resid = float(np.abs(P[keep, 1] - (of + sl * P[keep, 0])).max() * 1000)
-    # B picture time tb  <->  master time = t0m + tb + lag(tb);  file (sound) clock = picture time - av_offset(B)
-    avb = media.av_offset(f)
-    offset = t0m + of + avb
-    dur = len(B) / FPS
-    log(f"  lined up by picture: offset {offset:.3f}s, {int(keep.sum())}/{len(P)} checkpoints agree within "
-        f"{resid:.0f} ms, match strength {peak:.0f}")
+    offset = of + media.av_offset(f)                            # B sound clock = picture time - av_offset
+    log(f"  lined up by picture: offset {offset:.3f}s, {int(keep.sum())}/{len(P)} sections agree within {resid:.0f} ms")
     return {"offset": float(offset), "slope": float(sl), "residual_ms": resid, "peak": float(peak),
-            "ok": resid <= 70.0, "valid": [0.0, dur], "by": "picture"}
+            "ok": resid <= 70.0, "valid": [0.0, dur_b], "by": "picture"}

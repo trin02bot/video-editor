@@ -13,6 +13,9 @@ export function syncReport(jobs: Job[]) {
   const rows: Row[] = [];
   let cur: Row | null = null;
   for (const l of log) {
+    const pic = l.match(/^sync: lining up (.+) by its picture/);
+    if (pic) { cur = { file: pic[1], ok: false, note: "Couldn't be lined up by sound or picture" }; rows.push(cur); continue; }
+    if (cur && /lined up by picture/.test(l)) { cur.ok = true; cur.note = "Lined up by picture (this camera has no usable sound)"; continue; }
     const m = l.match(/^sync: (?:re-checking )?(.+)$/);
     if (m && !l.startsWith("sync: master") && !l.startsWith("sync check") && !l.startsWith("sync: every")) {
       cur = { file: m[1], ok: true, note: "Lined up" }; rows.push(cur); continue;

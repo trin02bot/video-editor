@@ -88,14 +88,16 @@ def keyframes(path: str, cache: Path | None = None) -> tuple[np.ndarray, np.ndar
     decode without the frames between them, so a whole 4K show takes a minute or two instead of half an hour."""
     if cache and cache.exists():
         z = np.load(cache); return z["t"], z["m"]
-    r = subprocess.run(["ffprobe", "-v", "error", "-skip_frame", "nokey", "-select_streams", "v:0", "-show_entries",
-                        "frame=pts_time,best_effort_timestamp_time", "-of", "csv=p=0", path], capture_output=True, text=True)
+    # keyframe times straight from the container's index (no decoding)
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags",
+                        "-of", "csv=p=0", path], capture_output=True, text=True)
     ts = []
     for ln in r.stdout.split():
-        v = [x for x in ln.split(",") if x and x != "N/A"]
-        if v:
+        v = ln.split(",")
+        if len(v) >= 2 and "K" in v[1] and v[0] not in ("", "N/A"):
             ts.append(float(v[0]))
-    p = subprocess.run(["ffmpeg", "-v", "error", "-skip_frame", "nokey", "-i", path, "-an", "-vf", f"scale={W}:{H}:flags=area,format=gray",
+    ts.sort()
+    p = subprocess.run(["ffmpeg", "-v", "error", "-threads", "0", "-skip_frame", "nokey", "-i", path, "-an", "-vf", f"scale={W}:{H}:flags=area,format=gray",
                         "-fps_mode", "passthrough", "-f", "rawvideo", "-"], capture_output=True)
     fr = np.frombuffer(p.stdout[: len(p.stdout) // (W * H) * (W * H)], np.uint8).reshape(-1, H, W).astype(np.float32)
     n = min(len(fr), len(ts))

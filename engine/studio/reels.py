@@ -530,9 +530,9 @@ def run(src: str, work: Path, out_dir: Path, name: str, reel: dict, kit: dict, m
             pick = music[int(hashlib.md5(name.encode()).hexdigest(), 16) % len(music)]
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", pick, "-t", f"{L + 0.5:.2f}", "-ac", "2", "-ar", str(SR), str(mf)], check=True)
         else:
-            score.upbeat_score(str(mf), L + 0.5, L - 0.4, bpm=96)
+            score.upbeat_score(str(mf), L + 0.5, L - 0.4, bpm=float(reel.get("music_bpm") or 96))
         ins += ["-i", str(mf)]
-        mix += ["[vo]asplit=2[vo2][key]", f"[{len(ins) // 2 - 1}:a]volume=0.15,afade=t=out:st={max(0, L - 1.0):.2f}:d=1.0[m]",
+        mix += ["[vo]asplit=2[vo2][key]", f"[{len(ins) // 2 - 1}:a]volume={float(reel.get('music_level') or 0.15):.2f},afade=t=out:st={max(0, L - 1.0):.2f}:d=1.0[m]",
                 "[m][key]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=350[md]"]
         labels = ["[vo2]", "[md]"]
     if S["sfx"] and S["zoom"]:

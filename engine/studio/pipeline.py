@@ -63,7 +63,13 @@ def _settings_changed(proj: Project, log) -> None:  # noqa: C901
               if (k := media.best_audio(str(x))) is not None}     # files with more than one sound track
     if tracks:
         now["atrack"] = tracks
+    now["footage"] = [[c.id, [Path(x).name for x in c.files]] for c in list(proj.cameras) + list(proj.audio_tracks)]
     old = json.loads(f.read_text()) if f.exists() else now
+    if "footage" in old and old["footage"] != now["footage"]:
+        # a file was replaced in the project: everything built from the old one is redone
+        log("settings: footage was replaced - lining everything up again")
+        shutil.rmtree(proj.work_dir / "audio", ignore_errors=True); invalidate(proj, "sync")
+        old = {**old, "footage": now["footage"], "atrack": now.get("atrack")}
     if (old.get("atrack") or {}) != (now.get("atrack") or {}):
         log("settings: using each file's real sound track (some files carry more than one) - re-extracting sound and re-syncing")
         shutil.rmtree(proj.work_dir / "audio", ignore_errors=True); invalidate(proj, "sync")

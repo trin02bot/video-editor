@@ -82,16 +82,50 @@ def process():
     print(f"processed {n} job(s); queue empty, shutting down")
 
 
+@app.function(
+    image=gpu_image,
+    cpu=32.0,
+    memory=65536,
+    timeout=23 * 60 * 60,
+    volumes={"/data": data, "/models": models},
+    secrets=secrets,
+    max_containers=MAX_PARALLEL,
+)
+def process_cpu():
+    """Same worker without a GPU: used when no GPU is free (Modal sometimes has none for hours), so a run
+    never waits in the queue. Transcription and decode run on the CPUs."""
+    os.environ["STUDIO_CUDA"] = "0"; os.environ["STUDIO_HWDEC"] = "0"
+    from studio import worker
+
+    def persist():
+        data.commit(); models.commit()
+
+    n = worker.run(exit_when_idle=True, after_job=persist)
+    print(f"processed {n} job(s) on CPU; queue empty, shutting down")
+
+
+CPU_AFTER = 4 * 60        # a job still queued this long means no GPU came: start a CPU worker for it
+
+
 @app.function(image=light_image, secrets=secrets, schedule=modal.Period(minutes=1), timeout=60)
 def dispatch():
     import httpx
 
     url = os.environ["SUPABASE_URL"].rstrip("/"); key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
-    r = httpx.get(f"{url}/rest/v1/jobs?select=id&status=eq.queued&limit=20",
+    r = httpx.get(f"{url}/rest/v1/jobs?select=id,created_at&status=eq.queued&limit=20",
                   headers={"apikey": key, "Authorization": f"Bearer {key}"}, timeout=20)
     r.raise_for_status()
-    queued = len(r.json())
+    rows = r.json(); queued = len(rows)
     now = time.time()
+    from datetime import datetime
+    old = [j for j in rows if now - datetime.fromisoformat(j["created_at"].replace("Z", "+00:00")).timestamp() > CPU_AFTER]
+    cpu_boot = [t for t in state.get("cpu_spawns", []) if now - t < BOOT]
+    want_cpu = min(len(old), MAX_PARALLEL) - len(cpu_boot)
+    if want_cpu > 0:                                   # no GPU showed up for these: run them on CPU workers
+        for _ in range(want_cpu):
+            process_cpu.spawn(); cpu_boot.append(now)
+        print(f"{len(old)} job(s) waited over {CPU_AFTER // 60} min for a GPU: started {want_cpu} CPU worker(s)")
+    state["cpu_spawns"] = cpu_boot
     booting = [t for t in state.get("spawns", []) if now - t < BOOT]   # started but maybe not claiming yet
     want = min(queued, MAX_PARALLEL) - len(booting)
     if want <= 0:

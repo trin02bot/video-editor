@@ -295,7 +295,11 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     if want("trailer") and proj.outputs.trailer:
         S.stage("trailer")
         try:
-            t = trailer.build(proj, sy, fc, path, segs, gains, final_master, removals, S.log)
+            ep = proj.out_dir / f"{proj.name}.mp4"
+            if proj.out_size[1] > proj.out_size[0] and ep.exists():   # filmed vertically: keep the format
+                t = trailer.build_vertical(proj, path, segs, removals, ep, keep, S.log)
+            else:
+                t = trailer.build(proj, sy, fc, path, segs, gains, final_master, removals, S.log)
         except Exception as e:                        # the episode is already delivered; don't lose it to the trailer
             S.log(f"trailer: skipped ({str(e).splitlines()[0][:160]})"); t = []
         if t:

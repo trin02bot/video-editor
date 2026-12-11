@@ -18,5 +18,6 @@ jobs:
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
         run: |
           modal app list
+          modal volume ls studio-data / | head -20 || true
           modal container list || true
           timeout 150 modal app logs video-editor-studio || true

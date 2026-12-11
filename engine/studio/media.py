@@ -109,13 +109,22 @@ def av_offset(path: str) -> float:
 def probe(path: str) -> dict:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries",
-         "format=duration,start_time:stream=index,codec_type,width,height,r_frame_rate,avg_frame_rate,pix_fmt,color_range,sample_rate,channels,start_time,duration,nb_frames",
+         "format=duration,start_time:stream=index,codec_type,width,height,r_frame_rate,avg_frame_rate,pix_fmt,color_range,sample_rate,channels,start_time,duration,nb_frames:stream_side_data=rotation:stream_tags=rotate",
          "-of", "json", path], capture_output=True, text=True, check=True).stdout
     d = json.loads(out)
     v = next((s for s in d["streams"] if s["codec_type"] == "video"), {})
     a = next((s for s in d["streams"] if s["codec_type"] == "audio"), {})
     f = lambda s, k: float(s[k]) if s.get(k) not in (None, "N/A") else None
     fps = eval(v.get("r_frame_rate", "30/1")) if v else 0
+    # phones store video sideways with a rotate flag; ffmpeg turns frames upright when decoding, so report the
+    # upright size (a crop computed on the stored size doesn't fit the decoded frames)
+    rot = 0
+    for sd in v.get("side_data_list") or []:
+        if sd.get("rotation") not in (None, ""):
+            rot = int(float(sd["rotation"]))
+    rot = rot or int(float((v.get("tags") or {}).get("rotate", 0) or 0))
+    if abs(rot) % 180 == 90:
+        v = {**v, "width": v.get("height", 0), "height": v.get("width", 0)}
     vdur = (int(v["nb_frames"]) / fps) if v.get("nb_frames", "N/A") not in ("N/A", "0") and fps else f(v, "duration")
     return {
         "v_start": f(v, "start_time") or 0.0, "a_start": f(a, "start_time") or 0.0,

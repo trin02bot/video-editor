@@ -27,6 +27,18 @@ export default function MakePicker({ outputs, disabled, onChange }: {
           );
         })}
       </div>
+      {make.includes("trailer") && (
+        <div className="row" style={{ gap: 10, marginTop: 12, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={{ fontWeight: 600, fontSize: 14 }}>Trailer music</span>
+          {[["With music", true], ["No music", false]].map(([label, on]) => {
+            const cur = outputs.trailer_music !== false;
+            return (
+              <button key={String(label)} type="button" disabled={disabled} className={cur === on ? "" : "ghost"}
+                style={{ padding: "6px 14px", fontSize: 13 }} onClick={() => onChange({ ...outputs, trailer_music: on })}>{label as string}</button>
+            );
+          })}
+        </div>
+      )}
       <p className="dim" style={{ fontSize: 13, margin: "8px 0 0" }}>Turning something on after the edit is done makes just that, the next time you update the edit.</p>
     </div>
   );

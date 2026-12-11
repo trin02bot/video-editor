@@ -521,6 +521,7 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
         lines = llm.transcript_lines(proj, segs, path)
         bites = llm.pick_trailer(proj, lines, removals) or _fallback_bites(proj, segs, removals)
         meta.write_text(json.dumps(bites, indent=1))
+    bites = sorted(bites, key=lambda b: float(b["start"]) if b.get("start") is not None else 1e9)   # the story in the order it happened
     if not bites:
         log("trailer: no usable lines"); return []
     words = [(w[0], w[1], w[2]) for s in segs for w in s["words"]]
@@ -639,8 +640,8 @@ def render_flow(ctx: dict, els: list[dict], flow: str, name: str, caps: str, fin
             music = Path(score.ambient_score(mf, total, el_at(lambda e: e["t"] == "card"), title_at))
         elif kind == "pulse":
             music = Path(score.pulse_score(mf, total, el_at(lambda e: e["t"] == "card" and e.get("kind") == "number"), title_at))
-        else:
-            music = Path(score.trailer_score(starts + [title_at], mf, title_seconds=3.0))
+        else:                                            # classic / podcast: an upbeat build with a real beat, not a dark score
+            music = Path(score.beat_score(mf, total, 108, (starts[1] if len(starts) > 1 else title_at), title_at))
     # sound design: booms on the big cuts and cliffhangers, a riser into the first line, swooshes on wipes
     sfx_ev = []
     for i, el in enumerate(els[:len(starts)]):
@@ -749,6 +750,7 @@ def build_vertical(proj: Project, path, segs, removals, episode: Path, keep, log
         lines = llm.transcript_lines(proj, segs, path)
         bites = llm.pick_trailer(proj, lines, removals) or _fallback_bites(proj, segs, removals)
         meta.write_text(json.dumps(bites, indent=1))
+    bites = sorted(bites, key=lambda b: float(b["start"]) if b.get("start") is not None else 1e9)   # in the order it happened
     spans = []
     for b in bites:
         if b.get("start") is None or b.get("end") is None:
@@ -772,7 +774,8 @@ def build_vertical(proj: Project, path, segs, removals, episode: Path, keep, log
     kit = {"show_name": B.show_name, "accent": B.accent, "secondary": B.secondary, "ink": B.ink, "paper": B.paper,
            "highlight": B.highlight, "fonts": B.fonts}
     name = f"{proj.name}_Trailer"
-    r = reels.run(str(src), tmp / "reel", proj.out_dir, name, {"caption_style": "editorial"}, kit,
+    r = reels.run(str(src), tmp / "reel", proj.out_dir, name, {"caption_style": "editorial", "music_bpm": 112, "music_level": 0.24,
+                   "settings": {"music": bool(proj.outputs.trailer_music)}}, kit,
                   whisper_model=proj.whisper_model, log=log)
     f = (r.get("outputs") or {}).get("reel")
     log(f"trailer: vertical 9:16 from {len(parts)} moments")

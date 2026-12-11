@@ -173,9 +173,23 @@ def project_yaml(job, pdir: Path, quick: bool = False) -> Path:
     return f
 
 
+def stopped(job_id: str) -> bool:
+    """The job was stopped from outside (marked failed with an error starting 'stopped'): this worker must quit,
+    or it keeps a worker slot busy for hours and new runs can't start."""
+    try:
+        r = select("jobs", id=job_id)
+        return bool(r) and r[0].get("status") == "failed" and str(r[0].get("error") or "").lower().startswith("stopped")
+    except Exception:
+        return False
+
+
 def sync_status(job_id: str, status_file: Path, stop: threading.Event):
-    last = None
+    last = None; n = 0
     while not stop.wait(5):
+        n += 1
+        if n % 6 == 0 and stopped(job_id):
+            print(f"job {job_id} was stopped - quitting this worker", flush=True)
+            os._exit(0)
         try:
             d = json.loads(status_file.read_text())
             cur = (d.get("stage"), round(d.get("progress", 0), 3), len(d.get("log", [])))

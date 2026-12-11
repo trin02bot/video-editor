@@ -1,0 +1,38 @@
+name: Start a worker now
+
+# Starts one worker straight away (CPU by default) and runs the dispatcher once, printing what it does.
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: "process_cpu or process"
+        default: process_cpu
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install modal
+      - name: start
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          KIND: ${{ inputs.kind }}
+        run: |
+          python - <<'PY'
+          import os, time, modal
+          f = modal.Function.from_name("video-editor-studio", os.environ.get("KIND") or "process_cpu")
+          c = f.spawn(); print("spawned", c.object_id, flush=True)
+          for i in range(16):
+              time.sleep(15)
+              try:
+                  c.get(timeout=0); print("finished"); break
+              except TimeoutError:
+                  print("running after", (i + 1) * 15, "s", flush=True)
+              except Exception as e:
+                  print("error:", repr(e)); break
+          PY
+          modal container list || true

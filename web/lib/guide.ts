@@ -4,6 +4,8 @@ import type { Camera, Job, Person, Project } from "./types";
 export function friendlyError(job: Job | null | undefined): string | null {
   const e = (job?.error ?? "").trim();
   if (!e || e.startsWith("Skipped:")) return null;
+  if (/Too many users have viewed or downloaded this file/i.test(e))
+    return "Google Drive is blocking downloads of one of your files for now (it limits how often a shared file can be downloaded).";
   if (e.startsWith("Footage link problem:")) return e.replace("Footage link problem:", "We couldn't download the footage from your link:").trim();
   if (/raw footage .* was deleted/i.test(e)) return e;
   if (/PLAN_LIMIT/.test(e)) return "You've used all of this month's episodes. Upgrade your plan on Account & billing to edit more.";
@@ -24,6 +26,8 @@ export function errorFix(job: Job): Fix {
   const e = (job.error ?? "").trim(), stage = job.stage ?? "";
   const plain = friendlyError(job) ?? "Something went wrong while editing this episode.";
   const generic = /^Something went wrong while editing/.test(plain);
+  if (/Too many users have viewed or downloaded this file/i.test(e))
+    return { text: plain, sub: "Replace it with a Dropbox link, a Drive \"Make a copy\" link, or upload the file. The rest of the project stays as it is.", label: "Replace the file", action: "uploads" };
   if (/Footage link problem|raw footage .* was deleted|PLAN_LIMIT|Preview (start|window)|phrase not found/i.test(e)) return { text: plain, label: "Try again", action: "retry" };
   if (/couldn't be read|reading (audio recording|Camera)/.test(plain)) return { text: plain, label: "Replace the file", action: "uploads" };
   if (!generic) return { text: plain, label: "Try again", action: "retry" };

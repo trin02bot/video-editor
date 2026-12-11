@@ -26,6 +26,7 @@ import LookPicker, { lookLabel } from "@/components/LookPicker";
 import SyncReport from "@/components/SyncReport";
 import MakePicker from "@/components/MakePicker";
 import NextReels from "@/components/NextReels";
+import FootageEditor from "@/components/FootageEditor";
 
 const KIND_LABEL: Record<string, string> = {
   episode: "Full episode", part: "Full-quality parts", trailer: "Trailer", short: "Shorts",
@@ -232,7 +233,7 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
       : working ? { tone: "info", text: job?.kind === "preview" ? "Making your preview" : "Your episode is being edited", sub: "You can close this page. The edit keeps going and the files appear here as they finish." }
         : failed ? (() => { const f = errorFix(failed);
             const on = f.action === "resync" ? () => queue("redo", { stage: "sync" }) : f.action === "mainaudio" ? () => goSetup("mainaudio")
-              : f.action === "faces" ? () => goSetup("faces") : f.action === "uploads" ? () => goSetup("uploads") : retry;
+              : f.action === "faces" ? () => goSetup("faces") : f.action === "uploads" ? () => goSetup(unfinished.length ? "uploads" : "footage") : retry;
             return { tone: "bad" as const, text: f.text, sub: f.sub, label: f.label, on }; })()
           : unfinished.length ? { tone: "next", text: `Next: finish uploading ${unfinished.length} file${unfinished.length > 1 ? "s" : ""}`, sub: "The upload stopped before it finished. Pick the same files again and it continues where it left off.", label: "Resume upload", on: () => goSetup("uploads") }
           : !video.length ? { tone: "next", text: "Next: add your camera footage", sub: "This episode has no cameras yet." }
@@ -394,6 +395,9 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
           })}
         </div>
       </>)}
+      <h2 id="footage">Your <em>footage.</em></h2>
+      <FootageEditor org={p.org_id} projectId={p.id} cams={cams.map((c) => ({ id: c.id, label: c.label, kind: c.kind ?? "video" }))}
+        files={files} disabled={working || gone} onChanged={() => { setNotice("Footage replaced. The camera check is running again."); load(); }} />
       <h2 id="faces"><span className="step">01</span>Who is <em>where.</em></h2>
       <p className="muted" style={{ marginTop: -4 }}>For each camera, match the numbered faces (left to right) to people, and tick who is facing that camera.</p>
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))" }}>
@@ -799,6 +803,9 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
           })}
         </div>
       </>)}
+      <h2 id="footage2">Your <em>footage.</em></h2>
+      <FootageEditor org={p.org_id} projectId={p.id} cams={cams.map((c) => ({ id: c.id, label: c.label, kind: c.kind ?? "video" }))}
+        files={files} disabled={working || gone} onChanged={() => { setNotice("Footage replaced. The camera check is running again."); load(); }} />
       <h2 id="faces"><span className="step">01</span>Who is <em>where.</em></h2>
       <p className="muted" style={{ marginTop: -4 }}>For each camera, match the numbered faces (left to right) to people, and tick who is facing that camera.</p>
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))" }}>

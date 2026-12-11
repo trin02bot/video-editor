@@ -52,7 +52,10 @@ jobs:
         run: |
           test -n "$SUPABASE_SERVICE_ROLE_KEY" || { echo "add repo secrets SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY"; exit 1; }
           set +e
-          python -m studio.worker > /mnt/worker.log 2>&1
+          python -m studio.worker > "$RUNNER_TEMP/worker.log" 2>&1
           code=$?
-          echo "worker exited $code after $(wc -l < /mnt/worker.log) log lines (progress is on the project page)"
+          n=$(wc -l < "$RUNNER_TEMP/worker.log")
+          echo "worker exited $code after $n log lines (progress is on the project page)"
+          # a start-up failure (before any job is picked up) holds no client content: show it
+          if [ "$code" != 0 ] && ! grep -q "^job " "$RUNNER_TEMP/worker.log"; then tail -25 "$RUNNER_TEMP/worker.log"; fi
           exit $code

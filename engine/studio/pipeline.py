@@ -53,6 +53,16 @@ def invalidate(proj: Project, stage: str) -> None:
                 p.unlink()
 
 
+def _recut(proj: Project) -> None:
+    """A camera's timing changed: redo everything from speakers on (segment caches don't know about sync), keeping
+    the trailer's chosen moments, which depend only on what was said."""
+    bites = proj.work_dir / "trailer" / "bites.json"
+    keep = bites.read_text() if bites.exists() else None
+    invalidate(proj, "speakers")
+    if keep:
+        bites.parent.mkdir(parents=True, exist_ok=True); bites.write_text(keep)
+
+
 def _settings_changed(proj: Project, log) -> None:  # noqa: C901
     """Drop caches whose inputs changed since the last run (output size changes every crop; mic mode the audio)."""
     f = proj.work_dir / "settings.json"
@@ -157,11 +167,7 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
         if moved:                                       # a camera moved in time: its faces and everything cut from it
             for cid in moved:
                 (proj.work_dir / f"faces_{cid}.npz").unlink(missing_ok=True)
-            bites = proj.work_dir / "trailer" / "bites.json"      # the trailer's chosen moments don't depend on sync
-            keep_bites = bites.read_text() if bites.exists() else None
-            invalidate(proj, "speakers")
-            if keep_bites:
-                bites.parent.mkdir(parents=True, exist_ok=True); bites.write_text(keep_bites)
+            _recut(proj)
         invalidate(proj, "audio")                       # remix either way: the mix leaves out anything untrusted
     _settings_changed(proj, S.log)
     W, Hh = proj.out_size
@@ -179,6 +185,10 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
             proj.limit = (proj.limit[0], dur); S.log(f"preview: end moved to the end of the recording ({dur/60:.1f} min)")
     S.stage("transcribe"); segs = transcribe.run(proj, S.log)
     S.stage("faces"); fc = faces.run(proj, sy, S.log)
+    if proj.limit is None:                            # silent cameras: confirm (or correct) their timing by lips
+        from . import lipsync
+        if lipsync.check(proj, sy, fc, S.log):
+            _recut(proj)                              # a camera moved: speakers, edit and every render are redone
     S.stage("speakers"); path = speakers.run(proj, fc, segs, sy, S.log)
     if proj.limit is None:                            # word-level transcript for the app's transcript editor
         P = len(proj.people)

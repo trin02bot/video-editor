@@ -131,7 +131,8 @@ def recheck(proj: Project, log=print) -> set:
     res = json.loads(out.read_text())
     # untrusted files, and any lined up by picture motion alone (between two angles it can land a second or two
     # off): those are placed again - by lips against the voices first
-    todo = [f for f, s in res["files"].items() if not trusted(s) or s.get("by") == "picture"]
+    manual = set((proj.outputs.camera_offsets or {}).keys())
+    todo = [f for f, s in res["files"].items() if (not trusted(s) or s.get("by") == "picture") and s.get("camera") not in manual]
     if not todo:
         log("sync: every file is lined up - nothing to re-check"); return set()
     aud = proj.work_dir / "audio"
@@ -175,9 +176,13 @@ def run(proj: Project, log=print) -> dict:
     if len(m.files) > 1:
         log(f"sync: master camera {m.id} has {len(m.files)} files, joined into {len(M16)/16000/60:.1f} min")
     sources = [(c.id, c.files, c.master_audio) for c in proj.cameras] + [(t.id, t.files, False) for t in proj.audio_tracks]
+    manual = {str(k): float(v) for k, v in (proj.outputs.camera_offsets or {}).items() if v is not None}
     for cid, files, is_master in sources:
         for k, f in enumerate(files):
             if is_master:
+                continue
+            if cid in manual:                              # timing set by hand: no search
+                res["files"][f] = {"camera": cid, "duration": media.probe(f)["duration"]}
                 continue
             log(f"sync: {Path(f).name}")
             # named by source + position, never by file name: "Guest1.mp4" and "Guest1.wav" are different recordings
@@ -186,8 +191,30 @@ def run(proj: Project, log=print) -> dict:
             res["files"][f] = {"camera": cid, "duration": media.probe(f)["duration"], **place(M4, M16, B16, Path(f).name, log)}
             if not res["files"][f]["ok"]:
                 res["files"][f].update(_by_picture(proj, m.files, starts, cid, f, log))
+    apply_manual(proj, res, log)
     out.write_text(json.dumps(res, indent=1))
     return res
+
+
+def apply_manual(proj: Project, res: dict, log=print) -> set:
+    """Cameras whose timing was set by hand (outputs.camera_offsets): the given master time of the first frame.
+    Returns the cameras whose stored timing changed."""
+    changed = set()
+    for cid, v in (proj.outputs.camera_offsets or {}).items():
+        if v is None or not any(c.id == cid for c in proj.cameras):
+            continue
+        cam = proj.cam(cid); t = float(v)
+        for k, f in enumerate(cam.files):
+            s = res["files"].setdefault(f, {"camera": cid, "duration": media.probe(f)["duration"]})
+            off = t if k == 0 else s.get("offset", t)          # the stored sync offset, as the job log shows it
+            new = {"offset": round(off, 4), "slope": 0.0, "residual_ms": 0.0, "ok": True, "by": "manual",
+                   "valid": [0.0, float(s.get("duration") or media.probe(f)["duration"])]}
+            if any(s.get(x) != new[x] for x in ("offset", "ok", "by")):
+                changed.add(cid)
+            s.update(new)
+        if cid in changed:
+            log(f"sync: camera {cid} set by hand to {t:.3f}s")
+    return changed
 
 
 def _by_picture(proj: Project, master_files, starts, cid, f, log) -> dict:

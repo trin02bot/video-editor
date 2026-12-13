@@ -462,6 +462,10 @@ def handle(job):
         proj.limit = (float(params["start"]), float(params["end"]))
         proj.work_dir = proj.work_dir / f"preview_{int(proj.limit[0])}_{int(proj.limit[1])}"; proj.work_dir.mkdir(parents=True, exist_ok=True)
         proj.outputs.parts_max_seconds = 0; proj.name += "_preview"
+        if params.get("angles"):                       # e.g. only the camera being checked
+            proj.edit.angles = list(params["angles"])
+        if params.get("camera_offsets"):               # try a timing without saving it to the project
+            proj.outputs.camera_offsets = {**(proj.outputs.camera_offsets or {}), **params["camera_offsets"]}
     stop = threading.Event()
     t = threading.Thread(target=sync_status, args=(job["id"], proj.work_dir / "status.json", stop), daemon=True); t.start()
     try:

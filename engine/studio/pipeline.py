@@ -183,6 +183,14 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     _pick_sound(proj, S.log)
     if _quick(proj) and proj.whisper_model == "medium.en":
         proj.whisper_model = "small.en"               # trailer/clips only: the words just pick moments - faster model
+    sf = proj.work_dir / "sync.json"
+    if sf.exists() and proj.outputs.camera_offsets:   # a camera's timing set by hand since the last run
+        d = json.loads(sf.read_text()); moved = sync.apply_manual(proj, d, S.log)
+        if moved:
+            sf.write_text(json.dumps(d, indent=1))
+            for cid in moved:
+                (proj.work_dir / f"faces_{cid}.npz").unlink(missing_ok=True)
+            _recut(proj)
     S.stage("sync"); sy = sync.run(proj, S.log)
     if proj.limit:                                    # preview window: must lie inside the recording
         dur = sy["master"]["duration"]

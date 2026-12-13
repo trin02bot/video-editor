@@ -80,7 +80,7 @@ def check(proj: Project, sync: dict, fc: dict, log=print) -> set[str]:
         if cam.id == proj.master.id or cam.id not in fc:
             continue
         files = [f for f in cam.files if f in sync["files"]]
-        silent = [f for f in files if trusted(sync["files"][f]) and sync["files"][f].get("by") in ("picture", "lips")]
+        silent = [f for f in files if trusted(sync["files"][f]) and sync["files"][f].get("by") in ("picture", "lips", "lips-check")]
         if not silent:
             continue
         acts = []
@@ -89,6 +89,9 @@ def check(proj: Project, sync: dict, fc: dict, log=print) -> set[str]:
             if m is not None and (~np.isnan(m)).sum() > 600:          # at least a minute of this person's lips
                 acts.append(_z(activity(m)))
         if not acts:
+            if any(sync["files"][f].get("by") == "lips-check" for f in silent):
+                log(f"lips: camera {cam.id} can't be confirmed (no clear faces) - left out of the edit")
+                _drop(sync, silent, fc, cam.id); changed.add(cam.id); continue
             log(f"lips: camera {cam.id} shows no clear faces - keeping its timing"); continue
         V = voice_curve(proj, n) if V is None else V
         L = int(SEARCH * RATE); N = len(V)
@@ -103,7 +106,9 @@ def check(proj: Project, sync: dict, fc: dict, log=print) -> set[str]:
             log(f"lips: camera {cam.id} - the match isn't consistent; left out of the edit so it can't show out of sync")
             _drop(sync, silent, fc, cam.id); changed.add(cam.id); continue
         if abs(d) < 0.02:
-            log(f"lips: camera {cam.id} timing confirmed"); continue
+            for f in silent:
+                sync["files"][f]["by"] = "lips"
+            log(f"lips: camera {cam.id} timing confirmed over the whole show"); changed.add(cam.id); continue
         for f in silent:                                        # mouths at t match voice at t-d: picture is d late
             s = sync["files"][f]
             s["offset"] = float(s["offset"]) - d; s["by"] = "lips"; s["lips_shift"] = round(-d, 3)

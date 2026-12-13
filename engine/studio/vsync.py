@@ -301,14 +301,20 @@ def lips(f: str, m_file, lag: float, srch: float, dur_b: float, log=print, n: in
         r = lip_lag(curves, v)
         if r and r[1] > 3.0:
             pts.append((tb, lag - srch + r[0] / LIP_FPS, r[1]))
-    if len(pts) < 3:
+    if len(pts) < 2:
         log(f"  lips: not enough clear windows ({len(pts)}/{n})"); return None
-    P = np.array(pts); med = np.median(P[:, 1]); keep = np.abs(P[:, 1] - med) <= 0.06
-    if keep.sum() < 3:
+    P = np.array(pts)
+    # the largest group of windows that agree (within 80 ms); 3+ is an answer, 2 is a candidate that the
+    # whole-show lip check (after face tracking) must confirm before the camera is used
+    best = max((np.abs(P[:, 1] - x) <= 0.08 for x in P[:, 1]), key=lambda m: (m.sum(), P[m, 2].sum()))
+    keep = best
+    if keep.sum() < 2:
         log(f"  lips: windows disagree ({', '.join(f'{x:.2f}' for x in P[:, 1])})"); return None
     of = float(np.average(P[keep, 1], weights=P[keep, 2]))
     resid = float(np.abs(P[keep, 1] - of).max() * 1000)
     offset = of + media.av_offset(f)                            # same convention as fine()
-    log(f"  lined up by lips: offset {offset:.3f}s, {int(keep.sum())}/{len(P)} windows agree within {resid:.0f} ms")
+    sure = keep.sum() >= 3
+    log(f"  lined up by lips: offset {offset:.3f}s, {int(keep.sum())}/{len(P)} windows agree within {resid:.0f} ms"
+        + ("" if sure else " - to be confirmed over the whole show"))
     return {"offset": float(offset), "slope": 0.0, "residual_ms": resid, "peak": float(keep.sum()),
-            "ok": True, "valid": [0.0, dur_b], "by": "lips"}
+            "ok": True, "valid": [0.0, dur_b], "by": "lips" if sure else "lips-check"}

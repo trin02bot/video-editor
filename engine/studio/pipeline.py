@@ -73,6 +73,7 @@ def _settings_changed(proj: Project, log) -> None:  # noqa: C901
               if (k := media.best_audio(str(x))) is not None}     # files with more than one sound track
     if tracks:
         now["atrack"] = tracks
+    now["angles"] = sorted(proj.edit.angles)
     now["footage"] = [[c.id, [Path(x).name for x in c.files]] for c in list(proj.cameras) + list(proj.audio_tracks)]
     old = json.loads(f.read_text()) if f.exists() else now
     if "footage" in old and old["footage"] != now["footage"]:
@@ -91,6 +92,8 @@ def _settings_changed(proj: Project, log) -> None:  # noqa: C901
         log("settings: who-is-where changed, re-detecting speakers"); invalidate(proj, "speakers")
     elif old.get("size") != now["size"]:
         log(f"settings: output size {old.get('size')} -> {now['size']}, re-editing"); invalidate(proj, "edit")
+    elif old and old.get("angles", sorted(proj.default_angles())) != now["angles"]:   # older runs: every default angle
+        log("settings: allowed angles changed, re-editing"); invalidate(proj, "edit")
     elif old.get("look", now["look"]) != now["look"] or old.get("look_strength", now["look_strength"]) != now["look_strength"]:
         log(f"settings: color look {old.get('look')} -> {now['look']} at {int(now['look_strength'] * 100)}%, re-rendering"); invalidate(proj, "episode"); invalidate(proj, "trailer")
     if f.exists() and old.get("clean") != now["clean"]:        # voice cleanup chain improved: redo the audio master

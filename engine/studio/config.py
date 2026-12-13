@@ -94,6 +94,7 @@ class Outputs:
     look_strength: float = 1.0             # how strongly the look is applied, 0..1
     resolution: int = 1080                 # full episode + parts: 1080 or 2160 (4K, only when every camera shot 4K)
     parts_max_seconds: float = 300.0       # 0 disables; parts cut on camera changes, PCM audio, sample exact
+    camera_offsets: dict = field(default_factory=dict)   # {camera: sync offset in seconds} set by hand (silent cameras)
     trailer: bool = True
     trailer_music: bool = True
     shorts: int = 10

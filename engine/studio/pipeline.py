@@ -41,9 +41,11 @@ class Status:
 def invalidate(proj: Project, stage: str) -> None:
     """Drop cached results from `stage` onward."""
     names = {"edit": ["edl.json"], "audio": ["audio/master_final.wav", "audio/master_leveled_pre.wav", "audio/mixed48.wav"],
-             "episode": ["episode"], "trailer": ["trailer"], "shorts": ["shorts.json", "viral.json"] + [f"short{i:02d}" for i in range(1, 51)] + [f"viral{i:02d}" for i in range(1, 51)],
+             "episode": ["episode"], "trailer": ["trailer", "trailer_v"], "shorts": ["shorts.json", "viral.json"] + [f"short{i:02d}" for i in range(1, 51)] + [f"viral{i:02d}" for i in range(1, 51)],
              "speakers": ["speakers.npy"], "faces": [f"faces_{c.id}.npz" for c in proj.cameras],
              "transcribe": ["transcript.json"], "sync": ["sync.json"], "color": ["color.json", "grade.json"]}
+    bites = proj.work_dir / "trailer" / "bites.json"     # the trailer's chosen moments depend only on what was said
+    keep = bites.read_text() if bites.exists() and STAGES.index(stage) > STAGES.index("transcribe") else None
     for st in STAGES[STAGES.index(stage):]:
         for n in names.get(st, []):
             p = proj.work_dir / n
@@ -51,6 +53,8 @@ def invalidate(proj: Project, stage: str) -> None:
                 shutil.rmtree(p)
             elif p.exists():
                 p.unlink()
+    if keep and not bites.exists():
+        bites.parent.mkdir(parents=True, exist_ok=True); bites.write_text(keep)
 
 
 def _recut(proj: Project) -> None:

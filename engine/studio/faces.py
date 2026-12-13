@@ -59,9 +59,11 @@ def _detect_parallel(path: str, t_start: float, t_len: float | None, analysis_w:
     return np.vstack(res) if res else np.zeros((0, 7), np.float32)
 
 
-def _detect_file(path: str, t_start: float, t_len: float | None, analysis_w: int, hw: bool | None = None) -> np.ndarray:
-    """rows: [file_time, cx, cy, w, h, mouth, score] for every detected face."""
+def _detect_file(path: str, t_start: float, t_len: float | None, analysis_w: int, hw: bool | None = None,
+                 rate: float | None = None) -> np.ndarray:
+    """rows: [file_time, cx, cy, w, h, mouth, score] for every detected face (rate: frames per second analysed)."""
     hw = HWDEC if hw is None else hw
+    RATE_ = rate or RATE
     import cv2
     import mediapipe as mp
     from mediapipe.tasks import python as mpp
@@ -76,7 +78,7 @@ def _detect_file(path: str, t_start: float, t_len: float | None, analysis_w: int
     info = media.probe(path)
     W = analysis_w; H = int(round(W * info["height"] / info["width"] / 2)) * 2
     cmd = ["ffmpeg", "-v", "error"] + (["-hwaccel", "cuda"] if hw else []) + ["-ss", f"{t_start:.3f}"] + (["-t", f"{t_len:.3f}"] if t_len else []) + \
-          ["-i", path, "-vf", f"fps={RATE},scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+          ["-i", path, "-vf", f"fps={RATE_},scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, bufsize=W * H * 3 * 4)
     rows = []; i = 0; C = 192
     while True:
@@ -97,11 +99,11 @@ def _detect_file(path: str, t_start: float, t_len: float | None, analysis_w: int
             if q.face_landmarks:
                 P = np.array([[t.x, t.y] for t in q.face_landmarks[0]])
                 mouth = np.linalg.norm(P[13] - P[14]) / max(P[:, 1].max() - P[:, 1].min(), 1e-6)
-            rows.append([t_start + i / RATE, cx / W, cy / H, bb.width / W, bb.height / H, mouth, d.categories[0].score])
+            rows.append([t_start + i / RATE_, cx / W, cy / H, bb.width / W, bb.height / H, mouth, d.categories[0].score])
         i += 1
     p.wait()
     if p.returncode and hw:                                     # GPU decode unavailable or failed: CPU decode
-        return _detect_file(path, t_start, t_len, analysis_w, hw=False)
+        return _detect_file(path, t_start, t_len, analysis_w, hw=False, rate=rate)
     return np.array(rows, np.float32).reshape(-1, 7)
 
 

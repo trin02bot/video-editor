@@ -122,19 +122,22 @@ def trusted(s: dict) -> bool:
     return not (isinstance(r, float) and r == r and r > MAX_RESID_MS)
 
 
-def recheck(proj: Project, log=print) -> bool:
+def recheck(proj: Project, log=print) -> set:
     """Re-place only the files whose sync isn't trusted (cached results for good files stay exactly as they were).
-    Returns True if anything changed."""
+    Returns the cameras whose placement changed."""
     out = proj.work_dir / "sync.json"
     if not out.exists():
-        return False
+        return set()
     res = json.loads(out.read_text())
-    todo = [f for f, s in res["files"].items() if not trusted(s)]
+    # untrusted files, and any lined up by picture motion alone (between two angles it can land a second or two
+    # off): those are placed again - by lips against the voices first
+    todo = [f for f, s in res["files"].items() if not trusted(s) or s.get("by") == "picture"]
     if not todo:
-        log("sync: every file is lined up - nothing to re-check"); return False
+        log("sync: every file is lined up - nothing to re-check"); return set()
     aud = proj.work_dir / "audio"
     _, M16 = media.read_wav(aud / "master16.wav"); M4 = ss.resample_poly(M16, 1, 4)
     srcs = {f: (c.id, k) for c in list(proj.cameras) + list(proj.audio_tracks) for k, f in enumerate(c.files)}
+    before = {f: (res["files"][f].get("offset"), res["files"][f].get("ok")) for f in todo}
     for f in todo:
         cid, k = srcs.get(f, (res["files"][f]["camera"], 0))
         log(f"sync: re-checking {Path(f).name}")
@@ -146,7 +149,13 @@ def recheck(proj: Project, log=print) -> bool:
             starts = [res["files"][x]["offset"] for x in m.files]
             res["files"][f].update(_by_picture(proj, m.files, starts, cid, f, log))
     out.write_text(json.dumps(res, indent=1))
-    return True
+    moved = {res["files"][f]["camera"] for f in todo
+             if before[f][1] != res["files"][f].get("ok") or abs((before[f][0] or 0) - (res["files"][f].get("offset") or 0)) > 0.005}
+    for f in todo:
+        if res["files"][f]["camera"] in moved:
+            log(f"sync: {Path(f).name} now at {res['files'][f].get('offset', 0):.3f}s "
+                f"(was {before[f][0] or 0:.3f}s) by {res['files'][f].get('by', 'sound')}")
+    return moved
 
 
 def run(proj: Project, log=print) -> dict:

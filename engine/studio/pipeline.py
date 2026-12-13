@@ -153,7 +153,15 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
     S = Status(proj, on_output); want = lambda s: only is None or s in only
     if getattr(proj, "resync", False):                  # "fix the sound sync": re-line-up failed recordings, remix, re-render
         from . import sync as _sync
-        _sync.recheck(proj, S.log)
+        moved = _sync.recheck(proj, S.log)
+        if moved:                                       # a camera moved in time: its faces and everything cut from it
+            for cid in moved:
+                (proj.work_dir / f"faces_{cid}.npz").unlink(missing_ok=True)
+            bites = proj.work_dir / "trailer" / "bites.json"      # the trailer's chosen moments don't depend on sync
+            keep_bites = bites.read_text() if bites.exists() else None
+            invalidate(proj, "speakers")
+            if keep_bites:
+                bites.parent.mkdir(parents=True, exist_ok=True); bites.write_text(keep_bites)
         invalidate(proj, "audio")                       # remix either way: the mix leaves out anything untrusted
     _settings_changed(proj, S.log)
     W, Hh = proj.out_size

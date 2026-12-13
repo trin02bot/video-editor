@@ -83,11 +83,20 @@ def check(proj: Project, sync: dict, fc: dict, log=print) -> set[str]:
         silent = [f for f in files if trusted(sync["files"][f]) and sync["files"][f].get("by") in ("picture", "lips", "lips-check")]
         if not silent:
             continue
-        acts = []
-        for p in cam.order:
+        acts, refs = [], []
+        ref_cams = [c for c in proj.cameras if c.id != cam.id and c.id in fc
+                    and all(trusted(sync["files"][f]) and sync["files"][f].get("by") not in ("picture", "lips", "lips-check")
+                            for f in c.files if f in sync["files"])]
+        for p in dict.fromkeys(cam.order):                     # each person once
             m = fc[cam.id].get(f"mouth_{p}")
-            if m is not None and (~np.isnan(m)).sum() > 600:          # at least a minute of this person's lips
-                acts.append(_z(activity(m)))
+            if m is None or (~np.isnan(m)).sum() <= 600:        # at least a minute of this person's lips
+                continue
+            a = _z(activity(m))
+            acts.append(a)
+            for c in ref_cams:                                  # the same person's lips on a camera with sound
+                r = fc[c.id].get(f"mouth_{p}")
+                if r is not None and (~np.isnan(r)).sum() > 600:
+                    refs.append((a, _z(activity(r))))
         if not acts:
             if any(sync["files"][f].get("by") == "lips-check" for f in silent):
                 log(f"lips: camera {cam.id} can't be confirmed (no clear faces) - left out of the edit")
@@ -95,7 +104,15 @@ def check(proj: Project, sync: dict, fc: dict, log=print) -> set[str]:
             log(f"lips: camera {cam.id} shows no clear faces - keeping its timing"); continue
         V = voice_curve(proj, n) if V is None else V
         L = int(SEARCH * RATE); N = len(V)
-        whole, a, b = (_peak(lag_curve(acts, V, lo, hi, L), L) for lo, hi in ((0, N), (0, N // 2), (N // 2, N)))
+
+        def curve(lo, hi):
+            c = lag_curve(acts, V, lo, hi, L)                   # mouths vs voices
+            for a_, r_ in refs:                                 # mouths vs the same mouths seen in sync (stronger)
+                c = c + 2.0 * lag_curve([a_], r_, lo, hi, L)
+            return c
+        whole, a, b = (_peak(curve(lo, hi), L) for lo, hi in ((0, N), (0, N // 2), (N // 2, N)))
+        log(f"lips: camera {cam.id} compared {len(acts)} people's lips with the voices"
+            + (f" and with {len(refs)} in-sync views of the same people" if refs else ""))
         if not (whole and a and b):
             log(f"lips: camera {cam.id} - no clear match within {SEARCH:.0f} s; left out of the edit so it can't show out of sync")
             _drop(sync, silent, fc, cam.id); changed.add(cam.id); continue
@@ -120,7 +137,11 @@ def check(proj: Project, sync: dict, fc: dict, log=print) -> set[str]:
     if changed:
         (proj.work_dir / "sync.json").write_text(json.dumps(sync, indent=1))
         for cid in changed:
-            np.savez(proj.work_dir / f"faces_{cid}.npz", **fc[cid])
+            f = proj.work_dir / f"faces_{cid}.npz"
+            if any(not trusted(sync["files"][x]) for x in proj.cam(cid).files if x in sync["files"]):
+                f.unlink(missing_ok=True)                       # left out: track again if it comes back
+            else:
+                np.savez(f, **fc[cid])
     return changed
 
 

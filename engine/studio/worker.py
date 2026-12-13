@@ -422,7 +422,8 @@ def handle(job):
             update("jobs", job["id"], status="failed", finished_at="now()", error="Skipped: this reel is already rendering.")
             return
         reel_job(job); return
-    if busy and job["kind"] not in ("inspect", "audio_check"):      # same episode already being edited on another machine
+    # same episode already being edited on another machine (a preview works in its own folder, so it can run alongside)
+    if busy and job["kind"] not in ("inspect", "audio_check", "preview"):
         update("jobs", job["id"], status="failed", finished_at="now()",
                error="Skipped: this episode is already being edited. Wait for that edit to finish.")
         return

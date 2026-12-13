@@ -187,8 +187,8 @@ def place(master_files: list[str], master_starts: list[float], f: str, work: Pat
     tm0, tb0 = recorded_at(master_files[0]), recorded_at(f)
     if tm0 and tb0 and abs(tb0 - tm0) < 6 * 3600:
         guess = master_starts[0] - media.av_offset(master_files[0]) + (tb0 - tm0)
-        log(f"  recording times say {Path(f).name} starts at {guess:.1f}s - checking it against the picture")
-        r = fine(guess, 3.0, 5)
+        log(f"  recording times say {Path(f).name} starts at {guess:.1f}s - checking it against the lips")
+        r = lips(f, m_file, guess, 4.0, dur_b, log) or fine(guess, 3.0, 5)
         if r:
             return r
         log("  the recording times were off - searching the whole show instead")
@@ -212,10 +212,99 @@ def place(master_files: list[str], master_starts: list[float], f: str, work: Pat
     L, peak = _xcorr(_norm(M, R), _norm(B, R))
     lag = t0m + L / R                                           # master time of B picture time 0, roughly
     log(f"  rough match: B starts at {lag:.1f}s on the main camera (match strength {peak:.1f})")
+    r = lips(f, m_file, lag, 20.0, dur_b, log)                 # lips vs voices: exact, from any angle
+    if r:
+        return r
     if peak < 5:
         log(f"  {name}: the pictures don't move together clearly enough - left out of the edit"); return {**bad, "peak": peak}
-    r = fine(lag, 2.0, 6)
-    if r:
+    r = fine(lag, 4.0, 6)
+    if r and abs(r["offset"] - media.av_offset(f) - lag) < 3.9:  # an answer on the edge of the search isn't one
         return r
     log(f"  {name}: sections didn't agree closely enough - left out of the edit")
     return {**bad, "peak": peak}
+
+
+LIP_FPS = 25.0
+
+
+def _lip_curves(rows: np.ndarray, t0: float, n: int) -> list[np.ndarray]:
+    """Mouth opening per visible person on a LIP_FPS grid starting at t0 (people told apart by position)."""
+    rows = rows[~np.isnan(rows[:, 5])]
+    if len(rows) < n * 0.3:
+        return []
+    xs = np.sort(rows[:, 1]); cuts = [(xs[i] + xs[i + 1]) / 2 for i in range(len(xs) - 1) if xs[i + 1] - xs[i] > 0.08]
+    lab = np.searchsorted(np.array(cuts), rows[:, 1]) if cuts else np.zeros(len(rows), int)
+    out = []
+    for k in np.unique(lab):
+        r = rows[lab == k]
+        if len(r) < n * 0.3:                                    # someone barely on screen
+            continue
+        idx = np.clip(np.round((r[:, 0] - t0) * LIP_FPS).astype(int), 0, n - 1)
+        m = np.full(n, np.nan); m[idx] = r[:, 5]
+        ok = ~np.isnan(m)
+        out.append(np.interp(np.arange(n), np.flatnonzero(ok), m[ok]))
+    return out
+
+
+def _hp(x: np.ndarray, rate: float, sec: float = 1.5) -> np.ndarray:
+    """Remove slow drift (1.5 s average), then standardise."""
+    k = max(3, int(rate * sec)) | 1
+    x = x - np.convolve(np.pad(x, k // 2, mode="edge"), np.ones(k) / k, "valid")
+    return (x - x.mean()) / (x.std() + 1e-9)
+
+
+def _voice(mf: str, tm: float, dur: float) -> np.ndarray:
+    """Loudness of the main camera's sound on a LIP_FPS grid (log RMS)."""
+    sr = 16000
+    p = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0.0, tm):.3f}", "-t", f"{dur:.3f}", "-i", mf] + media.amap(mf)
+                       + ["-ac", "1", "-ar", str(sr), "-f", "f32le", "-"], capture_output=True)
+    a = np.frombuffer(p.stdout, np.float32)
+    hop = int(sr / LIP_FPS); n = len(a) // hop
+    if n < 10:
+        return np.zeros(0)
+    a = a[: n * hop].reshape(n, hop).astype(np.float64)
+    return np.log10(np.sqrt((a ** 2).mean(1)) + 1e-5)
+
+
+def lip_lag(curves: list[np.ndarray], voice: np.ndarray) -> tuple[float, float] | None:
+    """Best shift (in LIP_FPS frames, sub-frame) of the lips inside the longer voice curve, and its clarity."""
+    N = len(curves[0]); V = _hp(voice, LIP_FPS); cc = None
+    for c in curves:                                            # each person's lips against the voices
+        x = np.correlate(V, _hp(c, LIP_FPS), "valid") / N
+        cc = x if cc is None else cc + x
+    k = int(np.argmax(cc))
+    if not 0 < k < len(cc) - 1:                                 # on the edge of the search: not trusted
+        return None
+    y0, y1, y2 = cc[k - 1], cc[k], cc[k + 1]; den = y0 - 2 * y1 + y2
+    return k + (0.5 * (y0 - y2) / den if den else 0.0), float(cc[k] / (np.median(np.abs(cc)) + 1e-9))
+
+
+def lips(f: str, m_file, lag: float, srch: float, dur_b: float, log=print, n: int = 6, win: float = 45.0) -> dict | None:
+    """Line up a silent camera by its people's lips: mouths open and close with the voices in the main camera's
+    sound. n windows of B, each searched +-srch seconds around lag (master time of B picture 0). Works from any
+    angle as long as faces are visible; None when the lips don't give a clear, consistent answer."""
+    from .faces import _detect_file
+    pts = []
+    N = int(win * LIP_FPS)
+    for tb in np.linspace(30, max(31, dur_b - win - 30), n):
+        curves = _lip_curves(_detect_file(f, float(tb), win, 640, rate=LIP_FPS), float(tb), N)
+        if not curves:
+            continue
+        mf, tm = m_file(lag + tb - srch)
+        v = _voice(mf, tm, win + 2 * srch)
+        if len(v) < N + LIP_FPS:
+            continue
+        r = lip_lag(curves, v)
+        if r and r[1] > 3.0:
+            pts.append((tb, lag - srch + r[0] / LIP_FPS, r[1]))
+    if len(pts) < 3:
+        log(f"  lips: not enough clear windows ({len(pts)}/{n})"); return None
+    P = np.array(pts); med = np.median(P[:, 1]); keep = np.abs(P[:, 1] - med) <= 0.06
+    if keep.sum() < 3:
+        log(f"  lips: windows disagree ({', '.join(f'{x:.2f}' for x in P[:, 1])})"); return None
+    of = float(np.average(P[keep, 1], weights=P[keep, 2]))
+    resid = float(np.abs(P[keep, 1] - of).max() * 1000)
+    offset = of + media.av_offset(f)                            # same convention as fine()
+    log(f"  lined up by lips: offset {offset:.3f}s, {int(keep.sum())}/{len(P)} windows agree within {resid:.0f} ms")
+    return {"offset": float(offset), "slope": 0.0, "residual_ms": resid, "peak": float(keep.sum()),
+            "ok": True, "valid": [0.0, dur_b], "by": "lips"}

@@ -188,7 +188,11 @@ def place(master_files: list[str], master_starts: list[float], f: str, work: Pat
     if tm0 and tb0 and abs(tb0 - tm0) < 6 * 3600:
         guess = master_starts[0] - media.av_offset(master_files[0]) + (tb0 - tm0)
         log(f"  recording times say {Path(f).name} starts at {guess:.1f}s - checking it against the lips")
-        r = lips(f, m_file, guess, 4.0, dur_b, log) or fine(guess, 3.0, 5)
+        r = lips(f, m_file, guess, 4.0, dur_b, log)
+        if not r:
+            r = fine(guess, 3.0, 5)
+            if r and abs(r["offset"] - media.av_offset(f) - guess) > 2.9:   # on the edge of the search: not an answer
+                log(f"  picture match {r['offset']:.3f}s is on the edge of the search - not trusted"); r = None
         if r:
             return r
         log("  the recording times were off - searching the whole show instead")

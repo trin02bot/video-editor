@@ -331,6 +331,9 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
         S.stage("trailer")
         try:
             ep = proj.out_dir / f"{proj.name}.mp4"
+            if not ep.exists():                       # a trailer-only redo: the episode is in an earlier job's folder
+                eps = sorted(proj.out_dir.parent.glob(f"*/{proj.name}.mp4"), key=lambda p: p.stat().st_mtime)
+                ep = eps[-1] if eps else ep
             if proj.out_size[1] > proj.out_size[0] and ep.exists():   # filmed vertically: keep the format
                 t = trailer.build_vertical(proj, path, segs, removals, ep, keep, S.log)
             else:

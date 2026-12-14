@@ -145,11 +145,16 @@ def _assign(rows: np.ndarray, cam: Camera, N: int, to_master) -> dict[str, np.nd
     return {**{f"pos_{p}": v for p, v in pos.items()}, **{f"mouth_{p}": v for p, v in mouth.items()}}
 
 
-def run(proj: Project, sync: dict, log=print) -> dict[str, dict]:
+def run(proj: Project, sync: dict, log=print, windows: list[tuple[float, float]] | None = None) -> dict[str, dict]:
+    """Face tracks for every camera on the master timeline (10 Hz). windows: only these master-time ranges
+    (a trailer-only run: just around the chosen lines - minutes instead of the whole show); cached separately."""
     N = int(sync["master"]["duration"] * RATE) + 1
     out = {}
+    if windows:
+        import hashlib, json
+        wkey = hashlib.sha1(json.dumps([[round(a, 1), round(b, 1)] for a, b in windows]).encode()).hexdigest()[:10]
     for cam in proj.cameras:
-        f_npz = proj.work_dir / f"faces_{cam.id}.npz"
+        f_npz = proj.work_dir / (f"faces_{cam.id}.npz" if not windows else f"faces_{cam.id}_w{wkey}.npz")
         if not f_npz.exists():
             allrows = []
             from .sync import trusted
@@ -158,6 +163,15 @@ def run(proj: Project, sync: dict, log=print) -> dict[str, dict]:
                 if not trusted(s):
                     continue
                 ts, tl = 0.0, None
+                if windows:
+                    log(f"faces: camera {cam.id} {Path(f).name} ({len(windows)} short windows)")
+                    for wa, wb in windows:
+                        a = max(0.0, (wa - s["offset"]) / (1 + s["slope"])); b = min(s["duration"], (wb - s["offset"]) / (1 + s["slope"]))
+                        if b - a > 0.5:
+                            rows = _detect_file(f, a, b - a, 1280 if _is_4k(f) else 960)
+                            rows[:, 0] = rows[:, 0] * (1 + s["slope"]) + s["offset"]
+                            allrows.append(rows)
+                    continue
                 if proj.limit:                            # only analyse the part of this file inside the window
                     a = (proj.limit[0] - s["offset"]) / (1 + s["slope"]); b = (proj.limit[1] - s["offset"]) / (1 + s["slope"])
                     a, b = max(0.0, a), min(s["duration"], b)

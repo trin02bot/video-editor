@@ -131,9 +131,17 @@ export default function NewProject() {
         const { data, error } = await supabase.from("brand_kits").insert({ org_id: org, show_name: f.show_name || f.name, show_subtitle: f.show_subtitle, accent: f.accent }).select().single();
         if (error) throw error; kitId = data.id;
       }
+      // the show's house style: the last episode's look, name tags, trailer and angle choices carry over
+      const { data: last } = await supabase.from("projects").select("outputs, angles").eq("brand_kit_id", kitId)
+        .or("kind.is.null,kind.neq.reel").order("created_at", { ascending: false }).limit(1).maybeSingle();
+      const prev = (last?.outputs ?? {}) as Record<string, unknown>;
+      const CARRY = ["look", "look_strength", "lower_thirds", "trailer_music", "trailer_styles", "resolution"];
+      const house = Object.fromEntries(CARRY.filter((k) => prev[k] !== undefined).map((k) => [k, prev[k]]));
+      const wideOnly = Array.isArray(last?.angles) && last.angles.length > 0 && (last.angles as string[]).every((a) => a.endsWith(":wide"));
       const { data: proj, error } = await supabase.from("projects").insert({
         org_id: org, brand_kit_id: kitId, name: f.name, episode_label: f.episode_label, guest_line: f.guest_line,
-        guest_subline: f.guest_subline, status: "uploading", created_by: uid, outputs: outputsFor(make),
+        guest_subline: f.guest_subline, status: "uploading", created_by: uid, outputs: { ...outputsFor(make), ...house },
+        ...(wideOnly ? { angles: cams.map((c) => `${c.label}:wide`) } : {}),
       }).select().single();
       if (error) throw error;
       setCreated(proj.id); pid = proj.id;

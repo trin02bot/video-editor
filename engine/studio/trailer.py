@@ -52,14 +52,15 @@ def _fallback_bites(proj, segs, removals):
 
 
 def _snap(b, words, db100):
-    ws = [w for w in words if w[0] >= b["start"] - 0.35 and w[1] <= b["end"] + 0.35]
+    hard = b.get("_hard_end")                           # the producer set where this line stops: never run past it
+    ws = [w for w in words if w[0] >= b["start"] - 0.35 and (w[1] <= b["end"] + 0.35 if not hard else w[0] < b["end"] - 0.05)]
     if not ws:
         return None
     a, e = ws[0][0], ws[-1][1]
     i0, i1 = int((a - 0.3) * 100), int(a * 100)
     if i1 > i0:
         a = (i0 + int(np.argmin(db100[i0:i1]))) / 100
-    j0, j1 = int(e * 100), int((e + 0.4) * 100)
+    j0, j1 = int(e * 100), int((min(e + 0.4, float(b["end"])) if hard else e + 0.4) * 100)
     if j1 > j0:
         e = (j0 + int(np.argmin(db100[j0:j1]))) / 100
     return int(np.floor(a * FPS)), int(np.ceil(e * FPS)), ws
@@ -774,7 +775,7 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
             ws_ = [(a, e, _norm(w)) for a, e, w in words if float(b["start"]) - 0.3 <= a < float(b["end"]) + 0.2]
             k = next((i for i in range(len(ws_)) if [w for _, _, w in ws_[i:i + len(ph)]] == ph), None)
             if k is not None and k > 0:
-                b["end"] = min(ws_[k][0] - 0.02, ws_[k - 1][1] + 0.35); log(f"trailer: a line ends before \"{tr}\" as asked")
+                b["end"] = min(ws_[k][0] - 0.02, ws_[k - 1][1] + 0.35); b["_hard_end"] = True; log(f"trailer: a line ends before \"{tr}\" as asked")
     for cut in proj.outputs.trailer_cut or []:           # producer: {"said": phrase, "near": seconds into the trailer} - drop that one line
         ph = " ".join(_norm(x) for x in str(cut.get("said", "")).split()); near = float(cut.get("near", 0) or 0)
         t, best = 0.0, None

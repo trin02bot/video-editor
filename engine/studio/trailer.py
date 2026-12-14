@@ -771,7 +771,7 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
         for b in bites:
             if b.get("start") is None or not ph:
                 continue
-            ws_ = [(a, e, _norm(w)) for a, e, w in words if float(b["start"]) - 0.3 <= a and e <= float(b["end"]) + 0.3]
+            ws_ = [(a, e, _norm(w)) for a, e, w in words if float(b["start"]) - 0.3 <= a < float(b["end"]) + 0.2]
             k = next((i for i in range(len(ws_)) if [w for _, _, w in ws_[i:i + len(ph)]] == ph), None)
             if k is not None and k > 0:
                 b["end"] = min(ws_[k][0] - 0.02, ws_[k - 1][1] + 0.35); log(f"trailer: a line ends before \"{tr}\" as asked")

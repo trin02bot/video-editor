@@ -29,10 +29,23 @@ class Status:
     def output(self, key, val):
         self.d["outputs"][key] = val; self.save()
         if self.on_output and val:
-            try:
-                self.on_output(key, val)              # deliver right away (the worker uploads it)
-            except Exception as e:
-                self.log(f"delivery of {key} failed, will retry at the end: {e}")
+            # deliver right away, in the background: a 4 GB episode upload takes ~30 min and the trailer
+            # shouldn't wait behind it (one upload at a time, in order)
+            if not hasattr(self, "_up"):
+                from concurrent.futures import ThreadPoolExecutor
+                self._up = ThreadPoolExecutor(1)
+            val = list(val) if isinstance(val, (list, tuple)) else val
+            self._up.submit(self._deliver, key, val)
+
+    def _deliver(self, key, val):
+        try:
+            self.on_output(key, val)
+        except Exception as e:
+            self.log(f"delivery of {key} failed, will retry at the end: {e}")
+
+    def drain(self):
+        if hasattr(self, "_up"):
+            self._up.shutdown(wait=True)
 
     def save(self):
         self.f.write_text(json.dumps(self.d, indent=1, default=str))
@@ -167,7 +180,15 @@ def _pick_sound(proj: Project, log) -> None:
 
 
 def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
-    S = Status(proj, on_output); want = lambda s: only is None or s in only
+    S = Status(proj, on_output)
+    try:
+        return _run(proj, only, S)
+    finally:
+        S.drain()                                     # every upload finished before the job reports done
+
+
+def _run(proj: Project, only: list[str] | None, S: "Status") -> dict:
+    want = lambda s: only is None or s in only
     if getattr(proj, "resync", False):                  # "fix the sound sync": re-line-up failed recordings, remix, re-render
         from . import sync as _sync
         moved = _sync.recheck(proj, S.log)

@@ -97,6 +97,15 @@ def _settings_changed(proj: Project, log) -> None:  # noqa: C901
     now["footage"] = [[c.id, [Path(x).name for x in c.files]] for c in list(proj.cameras) + list(proj.audio_tracks)]
     old = json.loads(f.read_text()) if f.exists() else now
     if "footage" in old and old["footage"] != now["footage"]:
+        prev = {c: fs for c, fs in old["footage"]}; cur = {c: fs for c, fs in now["footage"]}
+        added = [c for c in cur if c not in prev]
+        if added and all(cur.get(c) == fs for c, fs in prev.items()):
+            # only new angles were added: line up just them; the edit and everything already made stay exactly as they are
+            log(f"settings: new camera {', '.join(added)} added - lining up just the new footage, the edit stays as it is")
+            same_who = [w for w in old.get("who") or [] if w[0] not in added] == [w for w in now["who"] if w[0] not in added]
+            old = {**old, "footage": now["footage"], "atrack": {**(old.get("atrack") or {}), **(now.get("atrack") or {})},
+                   **({"who": now["who"]} if same_who else {})}
+    if "footage" in old and old["footage"] != now["footage"]:
         # a file was replaced in the project: everything built from the old one is redone
         log("settings: footage was replaced - lining everything up again")
         shutil.rmtree(proj.work_dir / "audio", ignore_errors=True); invalidate(proj, "sync")
@@ -151,6 +160,36 @@ def _drop_cut_clips(proj: Project, removals, log) -> None:
 def _quick(proj: Project) -> bool:
     """No full episode wanted (e.g. just a trailer or clips): run the light version of the edit."""
     return not proj.outputs.full_episode
+
+
+def _away_picks(proj: Project, fc: dict, sy: dict, log) -> list[dict]:
+    """outputs.away_cam: while the host is out of every other camera's shot (got up and left) for 20 s or more,
+    show that camera instead."""
+    import numpy as np
+    cam = getattr(proj.outputs, "away_cam", "") or ""
+    host = next((p for p in proj.people if getattr(p, "role", "") == "host"), None)
+    if not cam or not host or not any(c.id == cam for c in proj.cameras):
+        return []
+    arrs = [fc[c.id][f"pos_{host.id}"][:, 0] for c in proj.cameras
+            if c.id != cam and c.id in fc and f"pos_{host.id}" in fc[c.id] and host.id in c.order]
+    if not arrs:
+        return []
+    away = np.all([np.isnan(a) for a in arrs], axis=0)
+    picks, i, n = [], 0, len(away)
+    while i < n:
+        if away[i]:
+            j = i
+            while j < n and away[j]:
+                j += 1
+            if j - i >= 200:                              # 20 s at 10 Hz
+                a, b = (i + 10) / 10, (j - 10) / 10       # a second inside each end
+                if sync.file_at(sy, cam, a, b, margin=0.0):
+                    picks.append({"cam": cam, "start": a, "end": b})
+                    log(f"edit: {host.name} is off camera {a/60:.1f}-{b/60:.1f} min - showing camera {cam}")
+            i = j
+        else:
+            i += 1
+    return picks
 
 
 def _trailer_only(proj: Project, want) -> bool:
@@ -250,6 +289,8 @@ def _run(proj: Project, only: list[str] | None, S: "Status") -> dict:
             for cid in moved:
                 (proj.work_dir / f"faces_{cid}.npz").unlink(missing_ok=True)
             _recut(proj)
+    if sf.exists():                                   # an angle added to a finished episode: place only its files
+        sync.add_files(proj, S.log)
     S.stage("sync"); sy = sync.run(proj, S.log)
     if proj.limit:                                    # preview window: must lie inside the recording
         dur = sy["master"]["duration"]
@@ -294,7 +335,7 @@ def _run(proj: Project, only: list[str] | None, S: "Status") -> dict:
     for a, b in removals:
         S.log(f"edit: removing {a:.2f}-{b:.2f}s ({b-a:.1f}s)")
     edl = multicam.build(proj, fc, path, segs, sy, S.log)
-    edl = multicam.override(proj, fc, edl, proj.edit.cameras, sy, S.log)
+    edl = multicam.override(proj, fc, edl, list(proj.edit.cameras) + _away_picks(proj, fc, sy, S.log), sy, S.log)
     edl_tl, keep = multicam.apply_removals(proj, fc, edl, removals, sy)
     (proj.work_dir / "edl_timeline.json").write_text(json.dumps({"edl": edl_tl, "keep": keep}))
     tw = deliver.timeline_words(segs, keep, path, len(proj.people))

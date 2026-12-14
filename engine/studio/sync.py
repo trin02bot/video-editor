@@ -196,6 +196,32 @@ def run(proj: Project, log=print) -> dict:
     return res
 
 
+def add_files(proj: Project, log=print) -> list[str]:
+    """Footage added to a project that is already lined up (a new camera angle): place just the new files against
+    the main sound (by sound, else by lips/picture), keeping every existing placement exactly as it is."""
+    out = proj.work_dir / "sync.json"
+    res = json.loads(out.read_text())
+    srcs = [(c.id, c.files, c.master_audio) for c in proj.cameras] + [(t.id, t.files, False) for t in proj.audio_tracks]
+    new = [(cid, k, f) for cid, files, m in srcs if not m for k, f in enumerate(files) if f not in res["files"]]
+    if not new:
+        return []
+    aud = proj.work_dir / "audio"; aud.mkdir(exist_ok=True)
+    _, M16 = media.read_wav(aud / "master16.wav")
+    M4 = ss.resample_poly(M16, 1, 4)
+    mfiles = res["master"].get("files") or [res["master"]["file"]]
+    starts = [float(res["files"][f]["offset"]) for f in mfiles]
+    for cid, k, f in new:
+        log(f"sync: new footage {Path(f).name}")
+        b16 = media.extract_audio(f, aud / f"sync_{cid}_{k:02d}_16.wav")
+        _, B16 = media.read_wav(b16)
+        res["files"][f] = {"camera": cid, "duration": media.probe(f)["duration"], **place(M4, M16, B16, Path(f).name, log)}
+        if not res["files"][f]["ok"]:
+            res["files"][f].update(_by_picture(proj, mfiles, starts, cid, f, log))
+    apply_manual(proj, res, log)
+    out.write_text(json.dumps(res, indent=1))
+    return [f for _, _, f in new]
+
+
 def apply_manual(proj: Project, res: dict, log=print) -> set:
     """Cameras whose timing was set by hand (outputs.camera_offsets): the given master time of the first frame.
     Returns the cameras whose stored timing changed."""

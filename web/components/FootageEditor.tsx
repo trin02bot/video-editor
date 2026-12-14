@@ -53,6 +53,41 @@ export default function FootageEditor({ org, projectId, cams, files, disabled, o
     } finally { window.removeEventListener("beforeunload", onLeave); }
   };
 
+  // a new camera angle on an existing episode: only the new footage is lined up; the edit and everything else stay
+  const [addLink, setAddLink] = useState(""); const [adding, setAdding] = useState(false);
+  const nextLabel = () => "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").find((l) => !cams.some((c) => c.label === l)) ?? `C${cams.length + 1}`;
+  const newCam = async () => {
+    const { data, error } = await supabase.from("cameras").insert({ project_id: projectId, label: nextLabel(), master_audio: false, kind: "video" }).select().single();
+    if (error) throw error; return data as Cam;
+  };
+  const addByLink = async () => {
+    const [ok, bad] = parseLinks(addLink);
+    if (!ok.length || bad.length) { setErr("Paste one Google Drive, Dropbox or direct video link."); return; }
+    setBusy(true); setErr("");
+    try {
+      const cam = await newCam();
+      const { error } = await supabase.from("files").insert({ camera_id: cam.id, source_url: ok[0], original_name: ok[0], position: 0, uploaded: true });
+      if (error) throw error;
+      setAddLink(""); setAdding(false); await done();
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); setBusy(false); }
+  };
+  const addByFile = async (file: File) => {
+    setBusy(true); setErr(""); setPct(0);
+    const onLeave = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", onLeave);
+    try {
+      const cam = await newCam();
+      const path = `${org}/${projectId}/${cam.label}/${Date.now().toString(36)}_${safe(file.name)}`;
+      const { data: fr, error } = await supabase.from("files").insert({ camera_id: cam.id, storage_path: path, original_name: file.name, bytes: file.size, position: 0, uploaded: false }).select().single();
+      if (error) throw error;
+      await uploadResumable("footage", path, file, (p) => setPct(p));
+      await supabase.from("files").update({ uploaded: true }).eq("id", fr.id);
+      setAdding(false); await done();
+    } catch (e) {
+      setErr(`The upload stopped (${e instanceof Error ? e.message : e}). Choose the file again to continue.`); setBusy(false);
+    } finally { window.removeEventListener("beforeunload", onLeave); }
+  };
+
   return (
     <div className="card">
       <p className="muted" style={{ marginTop: 0 }}>Swap any video or audio file for a new link or upload. Everything else in this project stays as it is, and the camera check runs again.</p>
@@ -84,6 +119,29 @@ export default function FootageEditor({ org, projectId, cams, files, disabled, o
           )}
         </div>
       )))}
+      <div style={{ padding: "12px 0 0", borderTop: "1px solid var(--line)" }}>
+        {!adding ? (
+          <button className="ghost" disabled={disabled || busy} onClick={() => { setAdding(true); setErr(""); }}>
+            <Icon name="plus" size={16} />Add another camera angle</button>
+        ) : (
+          <div style={{ display: "grid", gap: 10 }}>
+            <p className="dim" style={{ margin: 0, fontSize: 14 }}>Camera {nextLabel()}: it's lined up with the rest by its sound (or by lips and movement if it has none). Your edit stays exactly as it is.</p>
+            <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+              <input placeholder="Paste a Dropbox or Google Drive link" value={addLink} onChange={(e) => setAddLink(e.target.value)} style={{ flex: 1, minWidth: 240 }} disabled={busy} />
+              <button disabled={busy || !addLink.trim()} onClick={addByLink}>Add this angle</button>
+            </div>
+            <div className="row" style={{ gap: 10, alignItems: "center" }}>
+              <span className="dim" style={{ fontSize: 13 }}>or</span>
+              <label className="btn ghost" style={{ margin: 0 }}>
+                <Icon name="upload" size={16} />{pct != null ? `${pct.toFixed(0)}%` : "Upload the file"}
+                <input type="file" hidden disabled={busy} accept="video/*,.mov,.mp4,.mxf" onChange={(e) => { const x = e.target.files?.[0]; if (x) addByFile(x); }} />
+              </label>
+            </div>
+            {pct != null && <div className="bar"><div style={{ width: `${pct}%` }} /></div>}
+          </div>
+        )}
+        {err && !open && <p style={{ color: "var(--bad)", margin: "8px 0 0", fontSize: 14 }}>{err}</p>}
+      </div>
     </div>
   );
 }

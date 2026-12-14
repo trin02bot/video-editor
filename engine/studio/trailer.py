@@ -564,6 +564,11 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
     if not bites:
         log("trailer: no usable lines"); return []
     words = [(w[0], w[1], w[2]) for s in segs for w in s["words"]]
+    for rw in proj.outputs.trailer_words or []:          # the producer's wording for a caption
+        m = str(rw.get("match", "")).strip().upper()
+        for b in bites:
+            if m and str(b.get("big", "")).strip().upper() == m:
+                b.update({k: rw[k] for k in ("lead", "big", "serif") if k in rw})
     drop = [" ".join(_norm(x) for x in str(p).split()) for p in (proj.outputs.trailer_exclude or []) if str(p).strip()]
     if drop:                                             # lines the producer took out
         def said(b):

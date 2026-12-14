@@ -549,10 +549,67 @@ def _gap(n: int, out: Path) -> Path:
     return out
 
 
+def restore_bites(proj: Project, segs, log=print) -> list[dict] | None:
+    """The lines of an approved trailer (outputs.trailer_restore = its job id), found by listening to that trailer and
+    matching its words to the episode transcript, in the same order. Captions are written again for those exact lines."""
+    jid = (proj.outputs.trailer_restore or "").strip()
+    if not jid:
+        return None
+    src = next(iter(sorted((proj.out_dir.parent / jid).glob("*_Trailer_*.mp4"))), None)
+    if src is None:
+        log(f"trailer: approved trailer {jid[:8]} not found - picking lines"); return None
+    from . import transcribe as T
+    norm = lambda w: re.sub(r"[^a-z0-9']", "", w.lower())
+    wav = media.extract_audio(str(src), proj.work_dir / "trailer" / f"restore_{jid[:8]}.wav")
+    _, x = media.read_wav(wav)
+    x = x.astype(np.float32) / (32768.0 if x.dtype == np.int16 else 1.0)
+    tw = [norm(w[2]) for s in T.transcribe_array(x, T._model(proj.whisper_model), T.prompt_for(proj)) for w in s["words"]]
+    tw = [w for w in tw if w and not T.is_filler(w)]
+    ew = [(a, b, norm(w)) for s in segs for a, b, w in s["words"] if norm(w) and not T.is_filler(w)]
+    toks = [w for _, _, w in ew]; at = {}
+    for k, w in enumerate(toks):
+        at.setdefault(w, []).append(k)
+    runs, i = [], 0
+    while i < len(tw):
+        best = (0, -1)
+        for k in at.get(tw[i], []):
+            n = 0
+            while i + n < len(tw) and k + n < len(toks) and tw[i + n] == toks[k + n]:
+                n += 1
+            if n > best[0]:
+                best = (n, k)
+        if best[0] >= 3:
+            runs.append((best[1], best[1] + best[0] - 1)); i += best[0]
+        else:
+            i += 1
+    bites = []
+    for k0, k1 in runs:                                  # pieces of one line split by a misheard word join up again
+        if bites and 0 <= ew[k0][0] - bites[-1]["end"] < 0.8:
+            bites[-1]["end"] = ew[k1][1] + 0.15; continue
+        bites.append({"start": max(0.0, ew[k0][0] - 0.12), "end": ew[k1][1] + 0.15})
+    if len(bites) < 2:
+        log("trailer: could not match the approved trailer's lines - picking lines"); return None
+    said = lambda b: " ".join(w for a, e, w in ((a, e, w) for s in segs for a, e, w in s["words"]) if b["start"] <= a < b["end"])
+    lines = "\n".join(f"{j}: {said(b)}" for j, b in enumerate(bites))
+    item = {"type": "object", "additionalProperties": False, "required": ["i", "lead", "serif", "big"],
+            "properties": {"i": {"type": "integer"}, "lead": llm._str("2-5 words in small caps from the line that set up the keyword"),
+                           "serif": llm._str("2-6 words in italics from the line, or empty"), "big": llm._str("the 1-2 word punchline keyword from the line, caps")}}
+    r = llm._ask(proj, "On-screen keyword captions for these trailer lines (one per line, words taken from the line):\n" + lines,
+                 {"type": "object", "additionalProperties": False, "required": ["caps"], "properties": {"caps": {"type": "array", "items": item}}})
+    caps = {int(c["i"]): c for c in (r or {}).get("caps", [])}
+    for j, b in enumerate(bites):
+        ws = said(b).split(); c = caps.get(j) or {}
+        b.update({"lead": c.get("lead") or " ".join(ws[:3]).upper(), "serif": c.get("serif", ""),
+                  "big": c.get("big") or (max(ws, key=len).strip(".,?!").upper() if ws else "")})
+    log(f"trailer: re-used the {len(bites)} lines of the approved trailer {jid[:8]}")
+    return bites
+
+
 def pick(proj: Project, segs, path, removals) -> list[dict]:
     """The trailer's lines (cached in trailer/bites.json; re-picked when the producer's notes change)."""
+    LOG = print
     tmp = proj.work_dir / "trailer"; tmp.mkdir(exist_ok=True)
-    meta = tmp / "bites.json"; nf = tmp / "bites_notes.txt"; notes = proj.outputs.trailer_notes or ""
+    meta = tmp / "bites.json"; nf = tmp / "bites_notes.txt"; notes = (proj.outputs.trailer_notes or "") + (f"|restore:{proj.outputs.trailer_restore}" if proj.outputs.trailer_restore else "")
     if meta.exists() and (nf.read_text() if nf.exists() else "") != notes:
         meta.unlink()
     nf.write_text(notes)
@@ -571,26 +628,31 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
     OW, OH = (1080, 1920) if proj.out_size[1] > proj.out_size[0] else (1920, 1080)
     tmp = proj.work_dir / "trailer"; tmp.mkdir(exist_ok=True)
     looks = list(looks or proj.outputs.trailer_styles or [{"flow": "classic"}])
+    LOG = log
     meta = tmp / "bites.json"
     lines = None
     nf = tmp / "bites_notes.txt"                         # new producer's notes: pick the lines again
-    notes = proj.outputs.trailer_notes or ""
+    notes = (proj.outputs.trailer_notes or "") + (f"|restore:{proj.outputs.trailer_restore}" if proj.outputs.trailer_restore else "")
     if meta.exists() and (nf.read_text() if nf.exists() else "") != notes:
         meta.unlink()
     nf.write_text(notes)
     if meta.exists():
         bites = json.loads(meta.read_text())
     else:
-        lines = llm.transcript_lines(proj, segs, path)
-        bites = llm.pick_trailer(proj, lines, removals) or _fallback_bites(proj, segs, removals)
+        bites = restore_bites(proj, segs, LOG)
+        if not bites:
+            lines = llm.transcript_lines(proj, segs, path)
+            bites = llm.pick_trailer(proj, lines, removals) or _fallback_bites(proj, segs, removals)
         meta.write_text(json.dumps(bites, indent=1))
     if not bites:
         log("trailer: no usable lines"); return []
     words = [(w[0], w[1], w[2]) for s in segs for w in s["words"]]
     for rw in proj.outputs.trailer_words or []:          # the producer's wording for a caption
         m = str(rw.get("match", "")).strip().upper()
+        ph = " ".join(_norm(x) for x in str(rw.get("said", "")).split())    # or by words spoken in the line
         for b in bites:
-            if m and str(b.get("big", "")).strip().upper() == m:
+            sp = " ".join(_norm(w) for a, e, w in words if a >= float(b.get("start") or 0) - 0.3 and e <= float(b.get("end") or 0) + 0.3) if ph else ""
+            if (m and str(b.get("big", "")).strip().upper() == m) or (ph and ph in sp):
                 b.update({k: rw[k] for k in ("lead", "big", "serif") if k in rw})
     drop = [" ".join(_norm(x) for x in str(p).split()) for p in (proj.outputs.trailer_exclude or []) if str(p).strip()]
     if drop:                                             # lines the producer took out
@@ -850,8 +912,10 @@ def build_vertical(proj: Project, path, segs, removals, episode: Path | None, ke
     if meta.exists():
         bites = json.loads(meta.read_text())
     else:
-        lines = llm.transcript_lines(proj, segs, path)
-        bites = llm.pick_trailer(proj, lines, removals) or _fallback_bites(proj, segs, removals)
+        bites = restore_bites(proj, segs, log)
+        if not bites:
+            lines = llm.transcript_lines(proj, segs, path)
+            bites = llm.pick_trailer(proj, lines, removals) or _fallback_bites(proj, segs, removals)
         meta.write_text(json.dumps(bites, indent=1))
     spans = []
     for b in bites:

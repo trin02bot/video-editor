@@ -198,6 +198,23 @@ def _captions(kind: str, b: dict, ws: list, t0: float, t1: float, mode: str, acc
         y0 = OH - (110 if not _vert() else 420) - lh * len(lines)
         return [f"drawtext=fontfile={SANS2}:text='{_esc(ln)}':fontsize=50:fontcolor=white:x=(w-tw)/2:y={y0 + k * lh}:box=1:boxcolor={accent}@0.94"
                 f":boxborderw=16:alpha='{fade(0.05 + 0.06 * k, 0.15)}'" for k, ln in enumerate(lines)]
+    if kind == "subtitle" and _vert():                   # 9:16: the exact words, a few at a time, as they are said
+        spoken = [(a, e, w.strip()) for a, e, w in ws if not is_filler(w) and w.strip()]
+        groups, cur = [], []
+        for x in spoken:
+            cur.append(x)
+            if len(cur) >= 5 or x[2][-1:] in ".?!,":
+                groups.append(cur); cur = []
+        if cur:
+            groups.append(cur)
+        out = []
+        for i, g in enumerate(groups):
+            s0 = max(0.0, g[0][0] - t0 - 0.05); s1 = (groups[i + 1][0][0] - t0 - 0.05) if i + 1 < len(groups) else (t1 - t0)
+            text = " ".join(w for _, _, w in g)
+            size = _fit(text, SANS2, 78, _mw(960))
+            out.append(f"drawtext=fontfile={SANS2}:text='{_esc(text)}':fontsize={size}:fontcolor=white"
+                       f":x=(w-tw)/2:y={int(OH * 0.66)}:borderw=6:bordercolor=black@0.7:enable='between(t\\,{s0:.3f}\\,{s1:.3f})'")
+        return out
     if kind == "subtitle":                               # the whole line, elegant serif, like a film subtitle
         text = " ".join(w for _, _, w in ws if not is_filler(w)).strip()
         if not text:

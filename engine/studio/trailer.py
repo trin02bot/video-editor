@@ -238,9 +238,19 @@ def _captions(kind: str, b: dict, ws: list, t0: float, t1: float, mode: str, acc
         y = int(OH * 0.60)
     if bars and not col:
         y -= 40
+    if _vert():                                          # 9:16: the pieces stack in the order they are said, each appearing as it is said
+        pcs = [(lead.upper(), SANS2, 58, "white", 1.15, 0, 0.05)] if lead else []
+        if big:
+            pcs.append((big, SANS, 170, alert if big in ("WRONG", "NO", "NEVER") else accent, 1.1, 0, 0.6))
+        if serif:
+            pcs.append((serif, SERIF, 68, "white", 1.15, 10, 0.4))
+        pcs.sort(key=lambda q: when(q[0], q[6]))
+        for txt, font, sz0, colr, lh, dy, frac in pcs:
+            sz = _fit(txt, font, sz0, maxw); items.append((txt, font, sz, colr, y + dy, when(txt, frac))); y += int(sz * lh) + dy
+        lead = serif = big = ""
     if lead:
         s1 = _fit(lead.upper(), SANS2, 58, maxw); items.append((lead.upper(), SANS2, s1, "white", y, when(lead, 0.05))); y += int(s1 * 1.15)
-    if col or _vert():                                   # lead / BIG WORD / serif line, like the show's trailers
+    if col:                                   # lead / BIG WORD / serif line, like the show's trailers
         if big:
             s3 = _fit(big, SANS, 170, maxw); items.append((big, SANS, s3, alert if big in ("WRONG", "NO", "NEVER") else accent, y, when(big, 0.6))); y += int(s3 * 1.1)
         if serif:
@@ -251,7 +261,7 @@ def _captions(kind: str, b: dict, ws: list, t0: float, t1: float, mode: str, acc
         if big:
             s3 = _fit(big, SANS, 165, maxw); items.append((big, SANS, s3, accent, y, when(big, 0.6)))
     xe = {"left": "110", "right": "w-tw-110"}.get(mode, "(w-tw)/2")
-    if big and len(items) > 1:                           # the highlighted word lands last, after the rest of the line is up
+    if big and len(items) > 1 and not _vert():           # the highlighted word lands last, after the rest of the line is up
         others = [it[5] for it in items if it[0] != big]
         last = min(max(others) + 0.45, max(0.3, (t1 - t0) - 0.7))
         items = [(t_, f_, s_, c_, y_, max(ta_, last) if t_ == big else ta_) for (t_, f_, s_, c_, y_, ta_) in items]
@@ -647,6 +657,18 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
     if not bites:
         log("trailer: no usable lines"); return []
     words = [(w[0], w[1], w[2]) for s in segs for w in s["words"]]
+    if not proj.outputs.trailer_restore:                 # whole sentences: a line starts where its sentence starts and ends where it ends
+        ends = [i for i, w in enumerate(words) if w[2].rstrip()[-1:] in ".?!"]
+        for b in bites:
+            if b.get("start") is None:
+                continue
+            st, en = float(b["start"]), float(b["end"])
+            prev = [words[i + 1][0] for i in ends if i + 1 < len(words) and st - 2.5 <= words[i + 1][0] <= st + 0.6]
+            nxt = [words[i][1] for i in ends if en - 0.6 <= words[i][1] <= en + 3.0]
+            if prev:
+                b["start"] = max(0.0, min(prev, key=lambda x: abs(x - st)) - 0.1)
+            if nxt:
+                b["end"] = min(nxt, key=lambda x: abs(x - en)) + 0.25
     for rw in proj.outputs.trailer_words or []:          # the producer's wording for a caption
         m = str(rw.get("match", "")).strip().upper()
         ph = " ".join(_norm(x) for x in str(rw.get("said", "")).split())    # or by words spoken in the line

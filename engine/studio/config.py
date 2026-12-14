@@ -97,6 +97,7 @@ class Outputs:
     camera_offsets: dict = field(default_factory=dict)
     trailer_exclude: list = field(default_factory=list)   # phrases: trailer lines containing them are left out
     trailer_words: list = field(default_factory=list)    # caption rewrites: {"match": "HARD", "lead": ..., "big": ..., "serif": ...}
+    away_cam: str = ""                     # camera to show while the host is out of every other shot
     trailer_notes: str = ""                # producer's notes for picking the trailer lines (e.g. who to include, length)   # {camera: sync offset in seconds} set by hand (silent cameras)
     trailer: bool = True
     trailer_music: bool = True

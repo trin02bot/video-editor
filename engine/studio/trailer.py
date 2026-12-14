@@ -799,9 +799,9 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
         if hit is None:
             log(f"trailer: could not find \"{ad.get('said')}\" to add"); continue
         i, j = hit
-        while i > 0 and words[i - 1][2].rstrip()[-1:] not in ".?!" and words[hit[0]][0] - words[i - 1][0] < 6:
+        while not ad.get("exact") and i > 0 and words[i - 1][2].rstrip()[-1:] not in ".?!" and words[hit[0]][0] - words[i - 1][0] < 6:
             i -= 1
-        while j < len(words) - 1 and words[j][2].rstrip()[-1:] not in ".?!" and words[j][1] - words[hit[1]][1] < 6:
+        while not ad.get("exact") and j < len(words) - 1 and words[j][2].rstrip()[-1:] not in ".?!" and words[j][1] - words[hit[1]][1] < 6:
             j += 1
         after = words[j + 1][0] - 0.04 if j + 1 < len(words) else words[j][1] + 0.25
         nb = {"start": max(0.0, words[i][0] - 0.12), "end": min(words[j][1] + 0.25, after), "_hard_end": True, "big": ""}

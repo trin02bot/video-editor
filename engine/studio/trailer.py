@@ -369,8 +369,10 @@ def _shot_base(ctx: dict, k0: int, k1: int, pid: str | None = None) -> tuple[Pat
         lab = path[int(t0 * 10):int(t1 * 10)]; lab = lab[lab < P]
         pid = proj.people[int(np.bincount(lab).argmax())].id if len(lab) else proj.people[0].id
     opts = multicam._shots_for(proj, pid); shot = crop = None
-    for s in opts["primary"] + opts["alts"] + [a for a in proj.edit.angles if a.endswith(":wide")]:
-        if s == ctx.get("prev") or not file_at(sync, s.split(":")[0], t0, t1):
+    cands = opts["primary"] + opts["alts"] + [a for a in proj.edit.angles if a.endswith(":wide")]
+    for s in [c for c in cands if c != ctx.get("prev")] + [c for c in cands if c == ctx.get("prev")][:1]:
+        # a different angle from the last line when there is one; with a single camera the same angle is fine
+        if not file_at(sync, s.split(":")[0], t0, t1):
             continue
         crop = framing.crop(proj, fc, s, t0, t1, out_w=OW, out_h=OH)
         if crop:

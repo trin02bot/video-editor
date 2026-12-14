@@ -594,9 +594,9 @@ def restore_bites(proj: Project, segs, log=print) -> list[dict] | None:
             i += 1
     bites = []
     for k0, k1 in runs:                                  # pieces of one line split by a misheard word join up again
-        if bites and 0 <= ew[k0][0] - bites[-1]["end"] < 0.8:
-            bites[-1]["end"] = ew[k1][1] + 0.15; continue
-        bites.append({"start": max(0.0, ew[k0][0] - 0.12), "end": ew[k1][1] + 0.15})
+        if bites and -0.5 <= ew[k0][0] - bites[-1]["end"] < 3.0:    # one approved line heard as two pieces: keep it whole
+            bites[-1]["end"] = ew[k1][1] + 0.35; continue
+        bites.append({"start": max(0.0, ew[k0][0] - 0.25), "end": ew[k1][1] + 0.35})
     if len(bites) < 2:
         log("trailer: could not match the approved trailer's lines - picking lines"); return None
     said = lambda b: " ".join(w for a, e, w in ((a, e, w) for s in segs for a, e, w in s["words"]) if b["start"] <= a < b["end"])
@@ -619,7 +619,7 @@ def pick(proj: Project, segs, path, removals) -> list[dict]:
     """The trailer's lines (cached in trailer/bites.json; re-picked when the producer's notes change)."""
     LOG = print
     tmp = proj.work_dir / "trailer"; tmp.mkdir(exist_ok=True)
-    meta = tmp / "bites.json"; nf = tmp / "bites_notes.txt"; notes = (proj.outputs.trailer_notes or "") + (f"|restore:{proj.outputs.trailer_restore}" if proj.outputs.trailer_restore else "")
+    meta = tmp / "bites.json"; nf = tmp / "bites_notes.txt"; notes = (proj.outputs.trailer_notes or "") + (f"|restore2:{proj.outputs.trailer_restore}" if proj.outputs.trailer_restore else "")
     if meta.exists() and (nf.read_text() if nf.exists() else "") != notes:
         meta.unlink()
     nf.write_text(notes)
@@ -642,7 +642,7 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
     meta = tmp / "bites.json"
     lines = None
     nf = tmp / "bites_notes.txt"                         # new producer's notes: pick the lines again
-    notes = (proj.outputs.trailer_notes or "") + (f"|restore:{proj.outputs.trailer_restore}" if proj.outputs.trailer_restore else "")
+    notes = (proj.outputs.trailer_notes or "") + (f"|restore2:{proj.outputs.trailer_restore}" if proj.outputs.trailer_restore else "")
     if meta.exists() and (nf.read_text() if nf.exists() else "") != notes:
         meta.unlink()
     nf.write_text(notes)

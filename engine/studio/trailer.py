@@ -526,6 +526,21 @@ def _gap(n: int, out: Path) -> Path:
     return out
 
 
+def pick(proj: Project, segs, path, removals) -> list[dict]:
+    """The trailer's lines (cached in trailer/bites.json; re-picked when the producer's notes change)."""
+    tmp = proj.work_dir / "trailer"; tmp.mkdir(exist_ok=True)
+    meta = tmp / "bites.json"; nf = tmp / "bites_notes.txt"; notes = proj.outputs.trailer_notes or ""
+    if meta.exists() and (nf.read_text() if nf.exists() else "") != notes:
+        meta.unlink()
+    nf.write_text(notes)
+    if meta.exists():
+        return json.loads(meta.read_text())
+    lines = llm.transcript_lines(proj, segs, path)
+    bites = llm.pick_trailer(proj, lines, removals) or _fallback_bites(proj, segs, removals)
+    meta.write_text(json.dumps(bites, indent=1))
+    return bites
+
+
 def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removals, log=print, looks: list[dict] | None = None) -> list[Path]:
     """One trailer per requested look ({"flow", "style", "captions"}); footage renders are shared between looks."""
     from . import flows

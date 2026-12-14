@@ -153,6 +153,41 @@ def _quick(proj: Project) -> bool:
     return not proj.outputs.full_episode
 
 
+def _trailer_only(proj: Project, want) -> bool:
+    o = proj.outputs
+    return (proj.limit is None and not o.full_episode and o.trailer and want("trailer")
+            and not o.shorts and not o.viral and not (proj.work_dir / "edl.json").exists())
+
+
+def _fast_trailer(proj: Project, sy: dict, segs, S) -> dict:
+    """Trailer only (about 10 minutes from new footage): pick the lines from the transcript, track faces only
+    around them, level the sound, render the trailer. The whole-show face tracking a full edit needs is skipped;
+    its by-products are removed afterwards so a later full edit starts clean."""
+    import numpy as np
+    removals = multicam.removal_ranges(proj, segs)
+    bites = trailer.pick(proj, segs, np.zeros(0, int), removals)
+    dur = sy["master"]["duration"]
+    wins = sorted((max(0.0, float(b["start"]) - 4), min(dur, float(b["end"]) + 4)) for b in bites if b.get("start") is not None)
+    mid = dur * 0.5; wins.append((max(0.0, mid - 2), min(dur, mid + 3)))           # the title card's background
+    merged = []
+    for a, b in sorted(wins):
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    S.stage("faces"); fc = faces.run(proj, sy, S.log, windows=merged)
+    S.stage("speakers"); path = speakers.run(proj, fc, segs, sy, S.log)
+    S.stage("color"); gains = render.color_match(proj, sy, S.log); render.grade(proj, sy, gains, S.log)
+    S.stage("audio"); final_master = audio.level(proj, path, segs, S.log, src=audio.mix_cameras(proj, sy, path, segs, S.log))
+    S.stage("trailer"); out = {}
+    t = trailer.build(proj, sy, fc, path, segs, gains, final_master, removals, S.log)
+    if t:
+        out["trailers"] = [str(x) for x in t]; S.output("trailers", out["trailers"])
+    invalidate(proj, "speakers")                      # built from partial face tracks: a later full edit redoes them
+    S.d.update(stage="done", progress=1.0); S.save()
+    return out
+
+
 def _pick_sound(proj: Project, log) -> None:
     """The camera marked as the main sound recorded silence (mic off, wrong input, no sound track): use the
     camera that did record sound, instead of syncing everything against silence and failing later."""
@@ -223,6 +258,8 @@ def _run(proj: Project, only: list[str] | None, S: "Status") -> dict:
         if proj.limit[1] > dur:
             proj.limit = (proj.limit[0], dur); S.log(f"preview: end moved to the end of the recording ({dur/60:.1f} min)")
     S.stage("transcribe"); segs = transcribe.run(proj, S.log)
+    if _trailer_only(proj, want):                     # just a trailer: faces only around its lines, then straight to it
+        return _fast_trailer(proj, sy, segs, S)
     S.stage("faces"); fc = faces.run(proj, sy, S.log)
     if proj.limit is None:                            # silent cameras: confirm (or correct) their timing by lips
         from . import lipsync

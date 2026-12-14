@@ -657,10 +657,37 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
     if not bites:
         log("trailer: no usable lines"); return []
     words = [(w[0], w[1], w[2]) for s in segs for w in s["words"]]
-    if not proj.outputs.trailer_restore:                 # whole sentences: a line starts where its sentence starts and ends where it ends
+    sec = float(proj.outputs.trailer_new_opening or 0)
+    mk = tmp / "opening_done.txt"
+    if sec > 0 and (mk.read_text() if mk.exists() else "") != str(sec):     # producer: a better opening, the rest stays
+        t, n = 0.0, 0
+        for b in bites:
+            if t >= sec:
+                break
+            t += float(b["end"]) - float(b["start"]); n += 1
+        if 0 < n < len(bites):
+            said = lambda b: " ".join(w for a, e, w in words if float(b["start"]) <= a < float(b["end"]))
+            item = {"type": "object", "additionalProperties": False, "required": ["start", "end", "lead", "serif", "big"],
+                    "properties": {"start": llm._num("start of the line in seconds"), "end": llm._num("end of the line in seconds"),
+                                   "lead": llm._str("2-5 words from the line"), "serif": llm._str("2-6 words from the line, or empty"),
+                                   "big": llm._str("1-2 word keyword from the line, caps")}}
+            r = llm._ask(proj, f"The opening of this vertical trailer for {proj.brand.show_name} feels choppy. Pick {max(1, n - 1)}-{n} new opening "
+                         f"lines (about {sec:.0f} s in total) that hook the viewer: each one or two COMPLETE sentences (3.5-7 s), starting at the "
+                         f"start of a sentence and ending at the end of one, flowing naturally into the next line of the trailer: "
+                         f"\"{said(bites[n])}\". Do not reuse these ranges: {[(round(float(b['start']), 1), round(float(b['end']), 1)) for b in bites]}.\n"
+                         f"Transcript:\n{llm.transcript_lines(proj, segs, path)}",
+                         {"type": "object", "additionalProperties": False, "required": ["bites"], "properties": {"bites": {"type": "array", "items": item}}})
+            new = [b for b in ((r or {}).get("bites") or []) if float(b["end"]) - float(b["start"]) >= 2]
+            if new:
+                for b in new:
+                    b["_new"] = True
+                bites = new + bites[n:]
+                meta.write_text(json.dumps(bites, indent=1)); mk.write_text(str(sec))
+                log(f"trailer: new opening - {len(new)} line(s) in place of the first {n}")
+    if not proj.outputs.trailer_restore or any(b.get("_new") for b in bites):    # whole sentences: a line starts where its sentence starts and ends where it ends
         ends = [i for i, w in enumerate(words) if w[2].rstrip()[-1:] in ".?!"]
         for b in bites:
-            if b.get("start") is None:
+            if b.get("start") is None or (proj.outputs.trailer_restore and not b.get("_new")):
                 continue
             st, en = float(b["start"]), float(b["end"])
             prev = [words[i + 1][0] for i in ends if i + 1 < len(words) and st - 2.5 <= words[i + 1][0] <= st + 0.6]
@@ -669,13 +696,32 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
                 b["start"] = max(0.0, min(prev, key=lambda x: abs(x - st)) - 0.1)
             if nxt:
                 b["end"] = min(nxt, key=lambda x: abs(x - en)) + 0.25
+            first = [a for a, e, w in words if float(b["start"]) <= a < float(b["end"])]
+            if first:                                    # no dead air before the first word
+                b["start"] = max(float(b["start"]), first[0] - 0.12)
     for rw in proj.outputs.trailer_words or []:          # the producer's wording for a caption
         m = str(rw.get("match", "")).strip().upper()
         ph = " ".join(_norm(x) for x in str(rw.get("said", "")).split())    # or by words spoken in the line
         for b in bites:
             sp = " ".join(_norm(w) for a, e, w in words if a >= float(b.get("start") or 0) - 0.3 and e <= float(b.get("end") or 0) + 0.3) if ph else ""
             if (m and str(b.get("big", "")).strip().upper() == m) or (ph and ph in sp):
-                b.update({k: rw[k] for k in ("lead", "big", "serif") if k in rw})
+                b.update({k: rw[k] for k in ("lead", "big", "serif") if k in rw}); b["_fixed"] = True
+    if OH > OW:                                          # 9:16: captions are the exact words said, in order, around the highlighted word
+        from .transcribe import is_filler
+        for b in bites:
+            if b.get("start") is None or b.get("_fixed"):
+                continue
+            sp = [w.strip() for a, e, w in words if float(b["start"]) - 0.05 <= a < float(b["end"]) and not is_filler(w) and w.strip()]
+            nz = [_norm(w) for w in sp]
+            if not sp:
+                continue
+            bw = [_norm(x) for x in str(b.get("big", "")).split() if _norm(x)]
+            i = next((k for k in range(len(nz)) if bw and nz[k:k + len(bw)] == bw), None)
+            if i is None:                                # the keyword isn't said word for word: use the strongest word that is
+                i = max(range(len(sp)), key=lambda k: len(nz[k])); bw = [nz[i]]
+            j = i + len(bw)
+            b["lead"] = " ".join(sp[max(0, i - 5):i]); b["big"] = " ".join(sp[i:j]).strip(".,?!").upper()
+            b["serif"] = " ".join(sp[j:j + 6]).rstrip(",")
     drop = [" ".join(_norm(x) for x in str(p).split()) for p in (proj.outputs.trailer_exclude or []) if str(p).strip()]
     if drop:                                             # lines the producer took out
         def said(b):

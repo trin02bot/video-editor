@@ -251,6 +251,13 @@ export default function NewProject() {
 
       <h2><span className="step">04</span>Camera <em>angles.</em></h2>
       <p className="muted" style={{ marginTop: -4 }}>Pick the camera that recorded the main sound (it keeps everything in sync). If a camera split a long recording into several files, add them all, in order. Uploads up to 500 GB per file.</p>
+      <div className="row" style={{ gap: 8, margin: "0 0 12px", flexWrap: "wrap" }}>
+        <span className="dim" style={{ fontSize: 14 }}>How many angles?</span>
+        <button type="button" className={cams.length === 1 ? "" : "ghost"} style={{ padding: "6px 14px", fontSize: 13 }}
+          onClick={() => setCams([{ ...(cams.find((c) => c.master) ?? cams[0]), master: true }])}>One camera</button>
+        <button type="button" className={cams.length > 1 ? "" : "ghost"} style={{ padding: "6px 14px", fontSize: 13 }}
+          onClick={() => { if (cams.length === 1) { const next = cams[0].label === "A" ? "B" : "A"; setCams([...cams, { ...newSrc(next), master: false }]); } }}>Two or more</button>
+      </div>
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))" }}>
         {cams.map((c, i) => (
           <div className="card" key={c.label} style={{ margin: 0 }}>

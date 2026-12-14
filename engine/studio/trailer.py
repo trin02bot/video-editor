@@ -549,6 +549,14 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
     if not bites:
         log("trailer: no usable lines"); return []
     words = [(w[0], w[1], w[2]) for s in segs for w in s["words"]]
+    drop = [" ".join(_norm(x) for x in str(p).split()) for p in (proj.outputs.trailer_exclude or []) if str(p).strip()]
+    if drop:                                             # lines the producer took out
+        def said(b):
+            return " ".join(_norm(w) for a, e, w in words if a >= float(b["start"]) - 0.3 and e <= float(b["end"]) + 0.3)
+        keep_b = [b for b in bites if b.get("start") is None or not any(d in said(b) for d in drop)]
+        if len(keep_b) < len(bites):
+            log(f"trailer: left out {len(bites) - len(keep_b)} line(s) as asked")
+        bites = keep_b
     _, x16 = media.read_wav(proj.work_dir / "audio" / "master16.wav")
     nn = len(x16) // 160; db100 = 10 * np.log10((x16[:nn * 160].reshape(nn, 160) ** 2).mean(1) + 1e-12)
     snap = lambda b: _snap(b, words, db100) if b.get("start") is not None and b.get("end") is not None else None

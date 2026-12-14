@@ -737,7 +737,32 @@ def title_card(proj: Project, fc, sync, tmp: Path, style: str = "cinematic") -> 
     return out
 
 
-def build_vertical(proj: Project, path, segs, removals, episode: Path, keep, log=print) -> list[Path]:
+def _cut_from_edit(proj: Project, direct, a: float, e: float, out: Path) -> Path:
+    """Render just [a, e) of the episode timeline (seconds) straight from the camera files, with the edit's
+    shots, framing, color and timeline sound - no need for the finished episode."""
+    from . import render
+    sy, gains, edl_r, tl_audio, W, H = direct
+    ka, ke = int(round(a * FPS)), int(round(e * FPS))
+    sub, c = [], 0
+    for sg in edl_r:
+        n = sg["k1"] - sg["k0"]
+        lo, hi = max(ka, c), min(ke, c + n)
+        if hi > lo:
+            d = {k: v for k, v in sg.items() if k not in ("tag", "tags")}
+            d["k0"] = sg["k0"] + (lo - c); d["k1"] = d["k0"] + (hi - lo)
+            sub.append(d)
+        c += n
+        if c >= ke:
+            break
+    files = render.render_segments(proj, sy, gains, sub, out.parent / "seg", W, H)
+    video = render.concat(files, out.with_name(out.stem + "_v.mp4"))
+    aud = out.with_name(out.stem + "_a.wav")
+    run(["ffmpeg", "-v", "error", "-y", "-i", str(tl_audio), "-af",
+         f"atrim=start_sample={ka * render.SR // FPS}:end_sample={ke * render.SR // FPS},asetpts=PTS-STARTPTS", str(aud)])
+    return render.mux(video, aud, out)
+
+
+def build_vertical(proj: Project, path, segs, removals, episode: Path | None, keep, log=print, direct=None) -> list[Path]:
     """A 9:16 trailer for a show filmed vertically: the same best moments the trailer would use, cut from the
     finished vertical episode (its color, sound and framing), then given the reels editorial treatment (kinetic
     captions, layouts, brand colors) - native vertical instead of a horizontal design squeezed to fit."""
@@ -762,7 +787,8 @@ def build_vertical(proj: Project, path, segs, removals, episode: Path, keep, log
     parts = []
     for i, (a, e) in enumerate(spans[:9]):
         f = tmp / f"bite_{i:02d}.mp4"
-        run(["ffmpeg", "-v", "error", "-y", "-ss", f"{a:.3f}", "-i", str(episode), "-t", f"{e - a:.3f}",
+        srcf, ss = (str(episode), a) if episode is not None else (str(_cut_from_edit(proj, direct, a, e, tmp / f"raw_{i:02d}.mp4")), 0.0)
+        run(["ffmpeg", "-v", "error", "-y", "-ss", f"{ss:.3f}", "-i", srcf, "-t", f"{e - a:.3f}",
              "-vf", "fps=30,setsar=1,format=yuv420p", "-af", "afade=t=in:d=0.04,afade=t=out:st=" + f"{max(0, e - a - 0.08):.3f}:d=0.08",
              "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", str(f)])
         parts.append(f)

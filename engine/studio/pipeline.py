@@ -257,6 +257,8 @@ def _run(proj: Project, only: list[str] | None, S: "Status") -> dict:
             raise ValueError(f"Preview start ({proj.limit[0]/60:.1f} min) is past the end of the recording ({dur/60:.1f} min). Pick earlier minutes.")
         if proj.limit[1] > dur:
             proj.limit = (proj.limit[0], dur); S.log(f"preview: end moved to the end of the recording ({dur/60:.1f} min)")
+    if _trailer_only(proj, want):
+        proj.fast_words = True                        # the words only pick the trailer's moments: batched, greedy
     S.stage("transcribe"); segs = transcribe.run(proj, S.log)
     if _trailer_only(proj, want):                     # just a trailer: faces only around its lines, then straight to it
         return _fast_trailer(proj, sy, segs, S)

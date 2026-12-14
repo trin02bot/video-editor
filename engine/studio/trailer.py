@@ -695,7 +695,8 @@ def render_flow(ctx: dict, els: list[dict], flow: str, name: str, caps: str, fin
         lift = starts[min(len(starts) - 1, max(1, round(len(starts) * 0.78)))]
         run(["ffmpeg", "-v", "error", "-y", "-i", str(vw), "-i", str(music), "-filter_complex",
              f"[0:a]aformat=channel_layouts=stereo,apad=whole_dur={total:.3f},asplit[v1][key];"
-             f"[1:a]volume='if(between(t,{lift-0.2:.2f},{title_at-0.05:.2f}),0.7,if(gte(t,{title_at-0.05:.2f}),0.75,1))':eval=frame[m];"
+             # a cinematic build: the music starts low and rises steadily to the title, always under the voices
+             f"[1:a]volume='if(lt(t,{title_at:.2f}),0.32+0.68*pow(t/{max(title_at, 1):.2f},1.6),0.95)':eval=frame[m];"
              f"[m][key]sidechaincompress=threshold=0.03:ratio=3:attack=90:release=350:makeup=1[md];"
              f"[v1][md]amix=inputs=2:normalize=0:duration=first,loudnorm=I=-16:TP=-1.5:LRA=11[a]",
              "-map", "[a]", "-ar", str(SR), "-c:a", "pcm_s16le", str(mix)])

@@ -59,6 +59,7 @@ def invalidate(proj: Project, stage: str) -> None:
              "transcribe": ["transcript.json"], "sync": ["sync.json"], "color": ["color.json", "grade.json"]}
     bites = proj.work_dir / "trailer" / "bites.json"     # the trailer's chosen moments depend only on what was said
     keep = bites.read_text() if bites.exists() and STAGES.index(stage) > STAGES.index("transcribe") else None
+    notes = bites.with_name("bites_notes.txt"); keep_n = notes.read_text() if keep and notes.exists() else None
     for st in STAGES[STAGES.index(stage):]:
         for n in names.get(st, []):
             p = proj.work_dir / n
@@ -68,6 +69,8 @@ def invalidate(proj: Project, stage: str) -> None:
                 p.unlink()
     if keep and not bites.exists():
         bites.parent.mkdir(parents=True, exist_ok=True); bites.write_text(keep)
+        if keep_n is not None:                        # same notes: the same picks stay
+            notes.write_text(keep_n)
 
 
 def _recut(proj: Project) -> None:

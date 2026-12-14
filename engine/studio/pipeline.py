@@ -266,6 +266,13 @@ def run(proj: Project, only: list[str] | None = None, on_output=None) -> dict:
 
 def _run(proj: Project, only: list[str] | None, S: "Status") -> dict:
     want = lambda s: only is None or s in only
+    sf0 = proj.work_dir / "sync.json"
+    if only == ["trailer"] and sf0.exists():            # trailer redo: leave a newly added, not yet placed angle for the next full run
+        placed = set(json.loads(sf0.read_text()).get("files") or {})
+        keep = [c for c in proj.cameras if c.master_audio or any(f in placed for f in c.files)]
+        if len(keep) < len(proj.cameras):
+            S.log(f"trailer: skipping new camera {', '.join(c.id for c in proj.cameras if c not in keep)} - it joins on the next episode update")
+            proj.cameras = keep
     if getattr(proj, "resync", False):                  # "fix the sound sync": re-line-up failed recordings, remix, re-render
         from . import sync as _sync
         moved = _sync.recheck(proj, S.log)

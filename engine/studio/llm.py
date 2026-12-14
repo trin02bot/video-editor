@@ -155,7 +155,8 @@ def pick_trailer(proj: Project, lines: str, avoid: list[tuple[float, float]]) ->
               f"(in the style of Diary of a CEO / Mel Robbins trailers). Choose 8-9 short lines (2.5-5.5 s each) and ORDER them "
               f"as an arc: tension/hot take -> advice -> emotional payoff -> one closing line. Each line must be a complete "
               f"phrase spoken by one person. For each line give the on-screen keyword treatment. Avoid ranges {avoid}.\n"
-              f"Transcript:\n{lines}")
+              + (f"Producer's notes - follow them over the defaults above: {proj.outputs.trailer_notes}\n" if proj.outputs.trailer_notes else "")
+              + f"Transcript:\n{lines}")
     r = _ask(proj, prompt, schema)
     return r["bites"] if r else None
 

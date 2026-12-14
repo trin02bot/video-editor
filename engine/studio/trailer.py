@@ -234,6 +234,10 @@ def _captions(kind: str, b: dict, ws: list, t0: float, t1: float, mode: str, acc
         if big:
             s3 = _fit(big, SANS, 165, maxw); items.append((big, SANS, s3, accent, y, when(big, 0.6)))
     xe = {"left": "110", "right": "w-tw-110"}.get(mode, "(w-tw)/2")
+    if big and len(items) > 1:                           # the highlighted word lands last, after the rest of the line is up
+        others = [it[5] for it in items if it[0] != big]
+        last = min(max(others) + 0.45, max(0.3, (t1 - t0) - 0.7))
+        items = [(t_, f_, s_, c_, y_, max(ta_, last) if t_ == big else ta_) for (t_, f_, s_, c_, y_, ta_) in items]
     return [f"drawtext=fontfile={font}:text='{_esc(txt)}':fontsize={size}:fontcolor={colr}:x={xe}:y={yy}:alpha='{fade(ta)}':{sh}"
             for (txt, font, size, colr, yy, ta) in items]
 

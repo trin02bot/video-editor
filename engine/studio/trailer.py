@@ -238,6 +238,33 @@ def _captions(kind: str, b: dict, ws: list, t0: float, t1: float, mode: str, acc
         y = int(OH * 0.60)
     if bars and not col:
         y -= 40
+    if _vert() and b.get("_all") and ws:                 # every word on screen: short groups as they are said, the keyword big in the show color
+        from .transcribe import is_filler
+        sp = [(a_, e_, w.strip()) for a_, e_, w in ws if not is_filler(w) and w.strip()]
+        groups, cur = [], []
+        for x in sp:
+            cur.append(x)
+            if len(cur) >= 6 or x[2][-1:] in ".?!,":
+                groups.append(cur); cur = []
+        if cur:
+            groups.append(cur)
+        bw = [_norm(x) for x in big.split() if _norm(x)]
+        out = []
+        for gi, g in enumerate(groups):
+            s0 = max(0.0, g[0][0] - t0 - 0.05); s1 = (groups[gi + 1][0][0] - t0 - 0.05) if gi + 1 < len(groups) else (t1 - t0)
+            en = f"enable='between(t\\,{s0:.3f}\\,{s1:.3f})'"
+            nz = [_norm(w) for _, _, w in g]
+            k = next((i for i in range(len(nz)) if bw and nz[i:i + len(bw)] == bw), None)
+            y = int(OH * 0.60)
+            parts = [(" ".join(w for _, _, w in g).upper(), SANS2, 64, "white")] if k is None else \
+                [p_ for p_ in ((" ".join(w for _, _, w in g[:k]).upper(), SANS2, 58, "white"),
+                               (" ".join(w for _, _, w in g[k:k + len(bw)]).strip(".,?!").upper(), SANS, 170, accent),
+                               (" ".join(w for _, _, w in g[k + len(bw):]), SERIF, 68, "white")) if p_[0]]
+            for txt, font, sz0, colr in parts:
+                sz = _fit(txt, font, sz0, _mw(960))
+                out.append(f"drawtext=fontfile={font}:text='{_esc(txt)}':fontsize={sz}:fontcolor={colr}:x=(w-tw)/2:y={y}:{sh}:{en}")
+                y += int(sz * 1.15)
+        return out
     if _vert():                                          # 9:16: the pieces stack in the order they are said, each appearing as it is said
         pcs = [(lead.upper(), SANS2, 58, "white", 1.15, 0, 0.05)] if lead else []
         if big:
@@ -706,6 +733,9 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
             sp = " ".join(_norm(w) for a, e, w in words if a >= float(b.get("start") or 0) - 0.3 and e <= float(b.get("end") or 0) + 0.3) if ph else ""
             if (m and str(b.get("big", "")).strip().upper() == m) or (ph and ph in sp):
                 b.update({k: rw[k] for k in ("lead", "big", "serif") if k in rw}); b["_fixed"] = True
+    if proj.outputs.trailer_all_words:
+        for b in bites:
+            b["_all"] = True
     if OH > OW:                                          # 9:16: captions are the exact words said, in order, around the highlighted word
         from .transcribe import is_filler
         for b in bites:

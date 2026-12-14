@@ -102,6 +102,7 @@ class Outputs:
     trailer_extend: list = field(default_factory=list)   # phrases: those lines run on to the end of their sentence
     trailer_cut: list = field(default_factory=list)      # [{"said", "near"}]: drop the one line with those words near that second
     trailer_trim: list = field(default_factory=list)     # phrases: a line ends just before them
+    trailer_all_words: bool = False         # every spoken word on screen in the trailer (9:16)
     trailer_restore: str = ""              # job id of an approved trailer: re-use its exact lines (when the picks were lost)
     trailer_notes: str = ""                # producer's notes for picking the trailer lines (e.g. who to include, length)   # {camera: sync offset in seconds} set by hand (silent cameras)
     trailer: bool = True

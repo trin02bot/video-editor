@@ -423,7 +423,8 @@ def handle(job):
             return
         reel_job(job); return
     # same episode already being edited on another machine (a preview works in its own folder, so it can run alongside)
-    if busy and job["kind"] not in ("inspect", "audio_check", "preview"):
+    trailer_only = job["kind"] == "redo" and (job.get("params") or {}).get("only") == ["trailer"]
+    if busy and job["kind"] not in ("inspect", "audio_check", "preview") and not trailer_only:   # a trailer redo has its own folder
         update("jobs", job["id"], status="failed", finished_at="now()",
                error="Skipped: this episode is already being edited. Wait for that edit to finish.")
         return

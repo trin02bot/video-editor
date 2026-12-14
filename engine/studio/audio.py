@@ -120,7 +120,9 @@ def mix_cameras(proj: Project, sync: dict, path: np.ndarray, segs, log=print) ->
         log(f"audio: main audio = {main.id} ({Path(main.files[0]).name}) only, as chosen - covers {cv.mean()*100:.0f}% of the cameras' time")
         media.write_wav(out, SR, y)
         return out
-    cams = [c for c in proj.cameras if not c.master_audio]
+    # a camera lined up by picture or by hand has no usable sound (that's why): never mix its microphone in
+    silent = lambda c: any(sync["files"].get(f, {}).get("by") in ("picture", "lips", "lips-check", "manual", "lips-unsure") for f in c.files)
+    cams = [c for c in proj.cameras if not c.master_audio and not silent(c)]
     ext = list(proj.audio_tracks)                       # recorder / mixer / lav-mic recordings
     if not ext and (proj.audio.mix != "auto" or not cams):   # "master": recordings if any, else the main camera
         return src

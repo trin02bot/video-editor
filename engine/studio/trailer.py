@@ -724,6 +724,7 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
                 b["start"] = max(0.0, min(prev, key=lambda x: abs(x - st)) - 0.1)
             if nxt:
                 b["end"] = min(nxt, key=lambda x: abs(x - en)) + 0.25
+                b["_hard_end"] = True                    # stop on the sentence: never catch the start of the next word
             first = [a for a, e, w in words if float(b["start"]) <= a < float(b["end"])]
             if first:                                    # no dead air before the first word
                 b["start"] = max(float(b["start"]), first[0] - 0.12)
@@ -930,11 +931,12 @@ def render_flow(ctx: dict, els: list[dict], flow: str, name: str, caps: str, fin
         dm = tmp / f"music_{tag}_drops.wav"
         run(["ffmpeg", "-v", "error", "-y", "-i", str(music), "-af", f"volume='if({expr},0.12,1)':eval=frame", str(dm)]); music = dm
     if music:
+        ml = float(proj.outputs.trailer_music_level or 1.0)     # producer: music quieter (<1) or louder under the voices
         lift = starts[min(len(starts) - 1, max(1, round(len(starts) * 0.78)))]
         run(["ffmpeg", "-v", "error", "-y", "-i", str(vw), "-i", str(music), "-filter_complex",
              f"[0:a]aformat=channel_layouts=stereo,apad=whole_dur={total:.3f},asplit[v1][key];"
              # a cinematic build: the music starts low and rises steadily to the title, always under the voices
-             f"[1:a]volume='if(lt(t,{title_at:.2f}),0.32+0.68*pow(t/{max(title_at, 1):.2f},1.6),0.95)':eval=frame[m];"
+             f"[1:a]volume='{ml:.3f}*if(lt(t,{title_at:.2f}),0.32+0.68*pow(t/{max(title_at, 1):.2f},1.6),0.95)':eval=frame[m];"
              f"[m][key]sidechaincompress=threshold=0.03:ratio=3:attack=90:release=350:makeup=1[md];"
              f"[v1][md]amix=inputs=2:normalize=0:duration=first,loudnorm=I=-16:TP=-1.5:LRA=11[a]",
              "-map", "[a]", "-ar", str(SR), "-c:a", "pcm_s16le", str(mix)])

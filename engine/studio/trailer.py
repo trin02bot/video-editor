@@ -256,11 +256,18 @@ def _captions(kind: str, b: dict, ws: list, t0: float, t1: float, mode: str, acc
             en = f"enable='between(t\\,{s0:.3f}\\,{s1:.3f})'"
             nz = [_norm(w) for _, _, w in g]
             k = next((i for i in range(len(nz)) if bw and nz[i:i + len(bw)] == bw), None)
+            nb = len(bw)
+            if k is None:                                # every group gets its own highlighted word: the strongest one in it
+                STOP = {"the", "and", "that", "this", "with", "they", "them", "their", "there", "what", "when", "your", "you", "have",
+                        "just", "like", "because", "going", "gonna", "about", "were", "been", "from", "then", "than", "it's", "that's"}
+                cand = [i for i in range(len(nz)) if len(nz[i]) >= 4 and nz[i] not in STOP]
+                if cand:
+                    k = max(cand, key=lambda i: len(nz[i])); nb = 1
             y = int(OH * 0.60)
             parts = [(" ".join(w for _, _, w in g).upper(), SANS2, 64, "white")] if k is None else \
                 [p_ for p_ in ((" ".join(w for _, _, w in g[:k]).upper(), SANS2, 58, "white"),
-                               (" ".join(w for _, _, w in g[k:k + len(bw)]).strip(".,?!").upper(), SANS, 170, accent),
-                               (" ".join(w for _, _, w in g[k + len(bw):]), SERIF, 68, "white")) if p_[0]]
+                               (" ".join(w for _, _, w in g[k:k + nb]).strip(".,?!").upper(), SANS, 170, accent),
+                               (" ".join(w for _, _, w in g[k + nb:]), SERIF, 68, "white")) if p_[0]]
             for txt, font, sz0, colr in parts:
                 sz = _fit(txt, font, sz0, _mw(960))
                 out.append(f"drawtext=fontfile={font}:text='{_esc(txt)}':fontsize={sz}:fontcolor={colr}:x=(w-tw)/2:y={y}:{sh}:{en}")

@@ -723,7 +723,9 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
             if prev:
                 b["start"] = max(0.0, min(prev, key=lambda x: abs(x - st)) - 0.1)
             if nxt:
-                b["end"] = min(nxt, key=lambda x: abs(x - en)) + 0.25
+                e_ = min(nxt, key=lambda x: abs(x - en))
+                after = [w[0] for w in words if w[0] > e_ - 0.01]
+                b["end"] = min(e_ + 0.25, (after[0] - 0.04) if after else e_ + 0.25)    # stop before the next word starts
                 b["_hard_end"] = True                    # stop on the sentence: never catch the start of the next word
             first = [a for a, e, w in words if float(b["start"]) <= a < float(b["end"])]
             if first:                                    # no dead air before the first word

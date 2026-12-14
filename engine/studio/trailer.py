@@ -723,6 +723,11 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
             b["lead"] = " ".join(sp[max(0, i - 5):i]); b["big"] = " ".join(sp[i:j]).strip(".,?!").upper()
             b["serif"] = " ".join(sp[j:j + 6]).rstrip(",")
     spoken = lambda b: " ".join(_norm(w) for a, e, w in words if a >= float(b["start"]) - 0.3 and e <= float(b["end"]) + 0.3)
+    t_ = 0.0
+    for b in bites:                                      # the lines, for the job log (private to the project)
+        if b.get("start") is not None:
+            log(f"trailer line @{t_:.1f}s [{float(b['start']):.1f}-{float(b['end']):.1f}]: {' '.join(w for a, e, w in words if float(b['start']) - 0.3 <= a and e <= float(b['end']) + 0.3)}")
+            t_ += float(b["end"]) - float(b["start"])
     for ex in proj.outputs.trailer_extend or []:        # producer: let this line finish its sentence
         ph = " ".join(_norm(x) for x in str(ex).split())
         for b in bites:

@@ -325,8 +325,7 @@ def _run(proj: Project, only: list[str] | None, S: "Status") -> dict:
         # vertical shows: the trailer first, rendered straight from the edit (a few minutes), before the long episode
         S.stage("trailer")
         try:
-            edl_t = titles.attach(proj, edl_tl, [], W, Hh, S.log, fc)
-            t = trailer.build_vertical(proj, path, segs, removals, None, keep, S.log, direct=(sy, gains, edl_t, tl_audio, W, Hh))
+            t = trailer.build(proj, sy, fc, path, segs, gains, final_master, removals, S.log)   # the classic look, in 9:16
             if t:
                 out["trailers"] = [str(x) for x in t]; S.output("trailers", out["trailers"]); trailer_done = True
         except Exception as e:
@@ -367,10 +366,7 @@ def _run(proj: Project, only: list[str] | None, S: "Status") -> dict:
             if not ep.exists():                       # a trailer-only redo: the episode is in an earlier job's folder
                 eps = sorted(proj.out_dir.parent.glob(f"*/{proj.name}.mp4"), key=lambda p: p.stat().st_mtime)
                 ep = eps[-1] if eps else ep
-            if proj.out_size[1] > proj.out_size[0] and ep.exists():   # filmed vertically: keep the format
-                t = trailer.build_vertical(proj, path, segs, removals, ep, keep, S.log)
-            else:
-                t = trailer.build(proj, sy, fc, path, segs, gains, final_master, removals, S.log)
+            t = trailer.build(proj, sy, fc, path, segs, gains, final_master, removals, S.log)   # 9:16 for vertical shows
         except Exception as e:                        # the episode is already delivered; don't lose it to the trailer
             S.log(f"trailer: skipped ({str(e).splitlines()[0][:160]})"); t = []
         if t:

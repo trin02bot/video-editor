@@ -92,6 +92,16 @@ CAPTIONS = {"keyword": "Keyword (bold + serif + color word)", "impact": "Impact 
             "subtitle": "Subtitle (full line, elegant)", "minimal": "Minimal (small lower line)"}
 ZOOM_SRC = "3840:2160"                                  # zoom from 4K so push-ins stay sharp (previews may lower it)
 BAR = 138                                                # 2.39:1 letterbox on 1080p
+OW, OH = 1920, 1080                                      # trailer frame; 1080x1920 for shows filmed vertically (set in build)
+
+
+def _mw(x: int) -> int:
+    """A text width limit designed for 1920 wide, kept inside the frame."""
+    return min(x, OW - 160)
+
+
+def _vert() -> bool:
+    return OH > OW
 
 
 def _wrap2(txt: str, font: str, size: int, maxw: int) -> list[str]:
@@ -114,13 +124,17 @@ def _captions(kind: str, b: dict, ws: list, t0: float, t1: float, mode: str, acc
     fade = lambda ta, d=0.14: f"if(lt(t\\,{ta:.2f})\\,0\\,min(1\\,(t-{ta:.2f})/{d}))"
     lead, serif, big = b.get("lead", "").strip(), b.get("serif", "").strip(), b.get("big", "").strip().upper()
     sh = "shadowcolor=black@0.55:shadowx=0:shadowy=4"
+    if _vert():                                          # 9:16: text in the middle/lower part, never beside a face
+        bars = False
+        if mode in ("left", "right"):
+            mode = "bottom"
     if kind == "impact":                                 # one big word at a time, the key word in the show color
         spoken = [(a, e, re.sub(r"[^\w'’-]", "", w).upper()) for a, e, w in ws if not is_filler(w) and re.sub(r"[^\w]", "", w)]
         out = []
         for i, (a, e, w) in enumerate(spoken):
             s0 = max(0.0, a - t0); s1 = (spoken[i + 1][0] - t0) if i + 1 < len(spoken) else (t1 - t0)
             col = (alert if w in ("WRONG", "NO", "NEVER") else accent) if big and _norm(w) == _norm(big) else "white"
-            size = _fit(w, SANS, 150 if col == "white" else 176, 1600)
+            size = _fit(w, SANS, 150 if col == "white" else 176, _mw(1600))
             out.append(f"drawtext=fontfile={SANS}:text='{_esc(w)}':fontsize={size}:fontcolor={col}:x=(w-tw)/2:y=(h-th)/2+230"
                        f":borderw=7:bordercolor=black@0.75:enable='between(t\\,{s0:.3f}\\,{s1:.3f})'")
         return out
@@ -128,7 +142,7 @@ def _captions(kind: str, b: dict, ws: list, t0: float, t1: float, mode: str, acc
         w = (b.get("big") or "").strip().upper()
         if not w:
             return []
-        return [f"drawtext=fontfile={SANS}:text='{_esc(w)}':fontsize={_fit(w, SANS, 210, 1700)}:fontcolor=white:x=(w-tw)/2:y=(h-th)/2"
+        return [f"drawtext=fontfile={SANS}:text='{_esc(w)}':fontsize={_fit(w, SANS, 210, _mw(1700))}:fontcolor=white:x=(w-tw)/2:y=(h-th)/2"
                 f":borderw=8:bordercolor=black@0.6:shadowcolor={accent}:shadowx=8:shadowy=8"]
     if kind == "doac":                                   # podcast trailer: who they are once, then only a few big keywords
         out = []
@@ -138,10 +152,10 @@ def _captions(kind: str, b: dict, ws: list, t0: float, t1: float, mode: str, acc
             out += [f"drawbox=x=96:y=h-262:w=6:h=96:color={accent}:t=fill:enable='between(t\\,0.3\\,4.5)'",
                     f"drawtext=fontfile={SANS2}:text='{_esc(name.upper())}':fontsize=54:fontcolor=white:x=124:y=h-266:alpha='{fade(0.3, 0.3)}':{sh}:enable='lt(t\\,4.5)'"]
             if line:
-                out.append(f"drawtext=fontfile={SEMI}:text='{_esc(line.upper())}':fontsize={_fit(line.upper(), SEMI, 34, 1500)}:fontcolor=white@0.85:x=124:y=h-200"
+                out.append(f"drawtext=fontfile={SEMI}:text='{_esc(line.upper())}':fontsize={_fit(line.upper(), SEMI, 34, _mw(1500))}:fontcolor=white@0.85:x=124:y=h-200"
                            f":alpha='{fade(0.55, 0.3)}':{sh}:enable='lt(t\\,4.5)'")
         if big:
-            ta = when(big, 0.35); size = _fit(big, SANS, 150, 1500)
+            ta = when(big, 0.35); size = _fit(big, SANS, 150, _mw(1500))
             out.append(f"drawtext=fontfile={SANS}:text='{_esc(big)}':fontsize={size}:fontcolor=white:x=(w-tw)/2"
                        f":y='h-{size + 150}+18*(1-min(1\\,max(0\\,t-{ta:.2f})/0.25))':alpha='{fade(ta, 0.18)}':{sh}")
         return out
@@ -152,7 +166,7 @@ def _captions(kind: str, b: dict, ws: list, t0: float, t1: float, mode: str, acc
             kicker, show = op
             ks = "  ".join(" ".join(x) for x in kicker.split())
             out += [f"drawtext=fontfile={SEMI}:text='{_esc(ks)}':fontsize=34:fontcolor=white:x=(w-tw)/2:y=360:alpha='{fade(0.15, 0.25)}':{sh}:enable='lt(t\\,3.2)'",
-                    f"drawtext=fontfile={SANS}:text='{_esc(show.upper())}':fontsize={_fit(show.upper(), SANS, 120, 1600)}:fontcolor=white:x=(w-tw)/2:y=420"
+                    f"drawtext=fontfile={SANS}:text='{_esc(show.upper())}':fontsize={_fit(show.upper(), SANS, 120, _mw(1600))}:fontcolor=white:x=(w-tw)/2:y=420"
                     f":box=1:boxcolor={accent}@0.92:boxborderw=26:alpha='{fade(0.35, 0.2)}':enable='lt(t\\,3.2)'"]
         sp = b.get("_super")
         if sp:
@@ -164,7 +178,7 @@ def _captions(kind: str, b: dict, ws: list, t0: float, t1: float, mode: str, acc
                            f":alpha='{fade(0.4, 0.2)}':enable='lt(t\\,4)'")
         if big and not op:
             ta = when(big, 0.3)
-            out.append(f"drawtext=fontfile={SANS}:text='{_esc(big)}':fontsize={_fit(big, SANS, 84, 1200)}:fontcolor=white:x=w-tw-120:y=120:box=1:boxcolor={accent}@0.95"
+            out.append(f"drawtext=fontfile={SANS}:text='{_esc(big)}':fontsize={_fit(big, SANS, 84, _mw(1200))}:fontcolor=white:x=w-tw-120:y=120:box=1:boxcolor={accent}@0.95"
                        f":boxborderw=20:alpha='{fade(ta, 0.15)}'")
         return out
     if kind == "spaced":                                 # thriller: a few thin, wide-set capitals, low and quiet
@@ -174,40 +188,42 @@ def _captions(kind: str, b: dict, ws: list, t0: float, t1: float, mode: str, acc
         if len(text.split()) > 6:
             text = " ".join(text.split()[:6]) + "…"
         spaced = "  ".join(" ".join(wd) for wd in text.split())
-        size = _fit(spaced, SEMI, 34, 1600)
+        size = _fit(spaced, SEMI, 34, _mw(1600))
         return [f"drawtext=fontfile={SEMI}:text='{_esc(spaced)}':fontsize={size}:fontcolor=white@0.9:x=(w-tw)/2:y=h-170:alpha='{fade(0.15, 0.5)}':{sh}"]
     if kind == "boxed":                                  # bright: the whole line, white on the show color, two lines max
         text = " ".join(w for _, _, w in ws if not is_filler(w)).strip()
         if not text:
             return []
-        lines = _wrap2(text, SANS2, 50, 1300); lh = 84
-        y0 = 1080 - 110 - lh * len(lines)
+        lines = _wrap2(text, SANS2, 50, _mw(1300)); lh = 84
+        y0 = OH - (110 if not _vert() else 420) - lh * len(lines)
         return [f"drawtext=fontfile={SANS2}:text='{_esc(ln)}':fontsize=50:fontcolor=white:x=(w-tw)/2:y={y0 + k * lh}:box=1:boxcolor={accent}@0.94"
                 f":boxborderw=16:alpha='{fade(0.05 + 0.06 * k, 0.15)}'" for k, ln in enumerate(lines)]
     if kind == "subtitle":                               # the whole line, elegant serif, like a film subtitle
         text = " ".join(w for _, _, w in ws if not is_filler(w)).strip()
         if not text:
             return []
-        lines = _wrap2(text, SERIF, 50, 1500); lh = 58
-        y0 = (1080 - BAR - 40 if bars else 1080 - 120) - lh * len(lines)       # just above the letterbox bar
+        lines = _wrap2(text, SERIF, 50, _mw(1500)); lh = 58
+        y0 = (OH - BAR - 40 if bars else OH - (120 if not _vert() else 420)) - lh * len(lines)       # just above the letterbox bar
         return [f"drawtext=fontfile={SERIF}:text='{_esc(ln)}':fontsize=50:fontcolor=white@0.96:x=(w-tw)/2:y={y0 + k * lh}:alpha='{fade(0.05, 0.3)}':{sh}"
                 for k, ln in enumerate(lines)]
     if kind == "minimal":                                # one quiet lower line with a color bar
         text = (lead or " ".join(w for _, _, w in ws[:7] if not is_filler(w))).strip()
         if not text:
             return []
-        size = _fit(text, SEMI, 46, 1400); y = 1080 - (BAR + 70 if bars else 190)
+        size = _fit(text, SEMI, 46, _mw(1400)); y = OH - (BAR + 70 if bars else (190 if not _vert() else 460))
         return [f"drawbox=x=96:y={y - 6}:w=6:h={size + 14}:color={accent}:t=fill:enable='gte(t\\,0.1)'",
                 f"drawtext=fontfile={SEMI}:text='{_esc(text)}':fontsize={size}:fontcolor=white:x=120:y={y}:alpha='{fade(0.1, 0.25)}':{sh}"]
     # keyword (the original look): bold lead + serif + one big accent word, beside the speaker or lower third
     items = []
-    col = mode in ("left", "right"); maxw = 780 if col else 1700
+    col = mode in ("left", "right"); maxw = 780 if col else _mw(1700)
     y = 300 if col else (700 if serif else 760)
+    if _vert():                                          # 9:16: the block sits a little below the middle
+        y = int(OH * 0.60)
     if bars and not col:
         y -= 40
     if lead:
         s1 = _fit(lead.upper(), SANS2, 58, maxw); items.append((lead.upper(), SANS2, s1, "white", y, when(lead, 0.05))); y += int(s1 * 1.15)
-    if col:
+    if col or _vert():                                   # lead / BIG WORD / serif line, like the show's trailers
         if big:
             s3 = _fit(big, SANS, 170, maxw); items.append((big, SANS, s3, alert if big in ("WRONG", "NO", "NEVER") else accent, y, when(big, 0.6))); y += int(s3 * 1.1)
         if serif:
@@ -234,7 +250,7 @@ def light_leaks(out: Path, dur: float, cuts: list[float], mode: str, seed: int =
     base, burst, width, flash = {"soft": (0.10, 0.50, 0.40, 0.0), "drift": (0.24, 0.35, 0.70, 0.0), "burst": (0.04, 0.85, 0.22, 0.9)}[mode]
     cuts = np.array(cuts or [], np.float32)
     proc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-                             "-vf", "scale=1920:1080:flags=bicubic,gblur=sigma=6", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
+                             "-vf", f"scale={OW}:{OH}:flags=bicubic,gblur=sigma=6", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
                              "-pix_fmt", "yuv420p", str(out)], stdin=subprocess.PIPE)
     for k in range(n):
         t = k / FPS
@@ -266,7 +282,8 @@ def _bite(base: Path, out: Path, nfr: int, st: dict, caps: str, b: dict, ws: lis
         return frac * (t1 - t0)
     z = {"in": f"1+0.07*on/{nfr}", "slow": f"1+0.04*on/{nfr}",
          "punch": f"if(lt(on\\,8)\\,1.12-0.015*on\\,1+0.025*(on-8)/{nfr})"}[st["push"]]
-    f = f"scale={ZOOM_SRC}:flags=lanczos,zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps=30,{st['grade']}"
+    zs = ZOOM_SRC if not _vert() else f"{OW * 2}:{OH * 2}"
+    f = f"scale={zs}:flags=lanczos,zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={OW}x{OH}:fps=30,{st['grade']}"
     dt = _captions(caps, b, ws, t0, t1, mode, accent, alert, st["bars"], when)
     if st.get("wipe") and b.get("_wipe"):              # promo: a show-color panel sweeps across the cut
         dt = [f"drawbox=x='-iw+iw*2*min(1\\,t/0.3)':y=0:w=iw:h=ih:color={accent}:t=fill:enable='lt(t\\,0.3)'"] + dt
@@ -278,7 +295,7 @@ def _bite(base: Path, out: Path, nfr: int, st: dict, caps: str, b: dict, ws: lis
         dt.append("fade=t=in:st=0:d=0.45")
     gmode = mode if caps == "keyword" else ("bottom" if caps == "minimal" else None)
     if gmode:
-        grad = tmp / f"grad_{gmode}.png"; _gradient(grad, gmode)
+        grad = tmp / f"grad_{gmode}_{OW}x{OH}.png"; _gradient(grad, gmode)
         fc_ = f"[0:v]{f}null[b0];movie={grad}[g];[b0][g]overlay=0:0:format=auto,{','.join(dt + ['format=yuv420p'])}[v]"
     else:
         fc_ = f"[0:v]{f}{','.join(dt + ['format=yuv420p'])}[v]"
@@ -294,7 +311,7 @@ def _bite(base: Path, out: Path, nfr: int, st: dict, caps: str, b: dict, ws: lis
 def _finish(video: Path, tmp: Path, name: str, tag: str, total: float, cuts: list[float], log=print) -> Path:
     """Light leaks (screen-blended), letterbox and film grain over the whole trailer."""
     st = STYLES[name]; post = []
-    if st["bars"]:
+    if st["bars"] and not _vert():
         post.append(f"drawbox=x=0:y=0:w=iw:h={BAR}:color=black:t=fill,drawbox=x=0:y=ih-{BAR}:w=iw:h={BAR}:color=black:t=fill")
     if st["grain"]:
         post.append(f"noise=alls={st['grain']}:allf=t")
@@ -351,20 +368,20 @@ def _shot_base(ctx: dict, k0: int, k1: int, pid: str | None = None) -> tuple[Pat
     for s in opts["primary"] + opts["alts"] + [a for a in proj.edit.angles if a.endswith(":wide")]:
         if s == ctx.get("prev") or not file_at(sync, s.split(":")[0], t0, t1):
             continue
-        crop = framing.crop(proj, fc, s, t0, t1, out_w=1920)
+        crop = framing.crop(proj, fc, s, t0, t1, out_w=OW, out_h=OH)
         if crop:
             shot = s; break
     if not shot:
         ctx["shots"][key] = None; return None
     ctx["prev"] = shot
     _, kind, ppl = framing.parse(shot); mode = "bottom"
-    if kind == "single":
+    if kind == "single" and not _vert():
         m, _ = framing.F.median_pos(fc, shot.split(":")[0], ppl[0], t0, t1)
         W = media.probe(proj.cam(shot.split(":")[0]).files[0])["width"]
         fxc = (m[0] * W - crop[0]) / crop[2] if m is not None else 0.6
         mode = "left" if fxc >= 0.5 else "right"
     try:
-        base = render.render_segments(proj, sync, ctx["gains"], [{"k0": k0, "k1": k1, "shot": shot, "crop": crop}], ctx["tmp"] / "seg", 1920, 1080)[0]
+        base = render.render_segments(proj, sync, ctx["gains"], [{"k0": k0, "k1": k1, "shot": shot, "crop": crop}], ctx["tmp"] / "seg", OW, OH)[0]
     except Exception as e:
         ctx["log"](f"trailer: a line was dropped (footage would not render: {str(e).splitlines()[0][:80]})"); base = None
     ctx["shots"][key] = (base, mode) if base else None
@@ -375,7 +392,7 @@ def _split_base(ctx: dict, k0: int, k1: int) -> Path | None:
     """Speaker on the right, the other person reacting on the left, a thin show-color line between."""
     proj, sync, fc, path, tmp = ctx["proj"], ctx["sync"], ctx["fc"], ctx["path"], ctx["tmp"]
     t0, t1 = k0 / FPS, k1 / FPS; P = len(proj.people)
-    if P < 2:
+    if P < 2 or _vert():                                 # side-by-side halves don't fit a 9:16 frame
         return None
     lab = path[int(t0 * 10):int(t1 * 10)]; lab = lab[lab < P]
     spk = int(np.bincount(lab).argmax()) if len(lab) else 0
@@ -399,12 +416,12 @@ def _split_base(ctx: dict, k0: int, k1: int) -> Path | None:
 
 # ---------------------------------------------------------------- non-footage elements
 def _card_bg(tmp: Path, accent: str) -> Path:
-    f = tmp / f"cardbg_{accent[2:]}.png"
+    f = tmp / f"cardbg_{accent[2:]}_{OW}x{OH}.png"
     if not f.exists():
         import cv2
         r, g, b = (int(accent[2:][i:i + 2], 16) for i in (0, 2, 4))
-        yy, xx = np.mgrid[0:1080, 0:1920].astype(np.float32)
-        d = np.sqrt(((xx - 960) / 1300) ** 2 + ((yy - 600) / 800) ** 2)
+        yy, xx = np.mgrid[0:OH, 0:OW].astype(np.float32)
+        d = np.sqrt(((xx - OW / 2) / (OW * 0.68)) ** 2 + ((yy - OH * 0.55) / (OH * 0.74)) ** 2)
         glow = np.clip(1 - d, 0, 1) ** 2 * 0.22
         img = np.stack([np.full_like(d, 8) + glow * b, np.full_like(d, 9) + glow * g, np.full_like(d, 13) + glow * r], 2)
         cv2.imwrite(str(f), np.clip(img, 0, 255).astype(np.uint8))
@@ -412,11 +429,11 @@ def _card_bg(tmp: Path, accent: str) -> Path:
 
 
 def _solid_bg(tmp: Path, color: str) -> Path:
-    f = tmp / f"solid_{color[2:]}.png"
+    f = tmp / f"solid_{color[2:]}_{OW}x{OH}.png"
     if not f.exists():
         import cv2
         r, g, b = (int(color[2:][i:i + 2], 16) for i in (0, 2, 4))
-        cv2.imwrite(str(f), np.full((1080, 1920, 3), (b, g, r), np.uint8))
+        cv2.imwrite(str(f), np.full((OH, OW, 3), (b, g, r), np.uint8))
     return f
 
 
@@ -434,12 +451,12 @@ def _card(el: dict, out: Path, tmp: Path, accent: str, theme: str = "glow") -> P
         if kind == "number":
             dt.append(f"drawtext=fontfile={SANS}:text='{_esc(text)}':fontsize=360:fontcolor={'white' if theme == 'solid' else accent}:{slide(170)}:y=250:{al()}")
             if sub:
-                s2 = _fit(sub, SANS2, 90, 1100)
+                s2 = _fit(sub, SANS2, 90, _mw(1100))
                 dt.append(f"drawtext=fontfile={SANS2}:text='{_esc(sub)}':fontsize={s2}:fontcolor=white:{slide(780, 0.12)}:y=430:{al(0.12)}")
         else:
             font, size = (SANS, 118) if kind in ("question", "topic") else (SANS2, 84)
-            lines = _wrap2(text, font, size, 1550); lh = int(size * 1.08)
-            size = min(size, min(_fit(ln, font, size, 1550) for ln in lines)); y0 = 540 - lh * len(lines) // 2
+            lines = _wrap2(text, font, size, _mw(1550)); lh = int(size * 1.08)
+            size = min(size, min(_fit(ln, font, size, _mw(1550)) for ln in lines)); y0 = OH // 2 - lh * len(lines) // 2
             for k, ln in enumerate(lines):
                 xx = "(w-tw)/2" if theme == "solid" else "190"
                 dt.append(f"drawtext=fontfile={font}:text='{_esc(ln)}':fontsize={size}:fontcolor=white:{slide(xx, 0.07 * k)}:y={y0 + k * lh}:{al(0.07 * k)}")
@@ -453,18 +470,18 @@ def _card(el: dict, out: Path, tmp: Path, accent: str, theme: str = "glow") -> P
     if kind == "number":
         dt.append(f"drawtext=fontfile={SANS}:text='{_esc(text)}':fontsize=300:fontcolor={accent}:x=(w-tw)/2:{rise(250)}:{al()}")
         if sub:
-            s2 = _fit(sub, SANS2, 76, 1600)
+            s2 = _fit(sub, SANS2, 76, _mw(1600))
             dt.append(f"drawtext=fontfile={SANS2}:text='{_esc(sub)}':fontsize={s2}:fontcolor=white:x=(w-tw)/2:{rise(620, 0.15)}:{al(0.15)}")
     elif kind == "act":
         spaced = "   ".join(" ".join(wd) for wd in sub.split())
         dt.append(f"drawtext=fontfile={SEMI}:text='{_esc(spaced)}':fontsize=40:fontcolor={accent}:x=(w-tw)/2:{rise(380)}:{al()}")
-        s2 = _fit(text.title(), SERIF, 140, 1600)
+        s2 = _fit(text.title(), SERIF, 140, _mw(1600))
         dt.append(f"drawtext=fontfile={SERIF}:text='{_esc(text.title())}':fontsize={s2}:fontcolor=white:x=(w-tw)/2:{rise(460, 0.15)}:{al(0.15)}")
     else:
         font, size = (SANS, 120) if kind in ("question", "topic") else (SANS2, 86)
-        lines = _wrap2(text, font, size, 1600); lh = int(size * 1.08)
-        size = min(size, min(_fit(ln, font, size, 1600) for ln in lines))
-        y0 = 540 - lh * len(lines) // 2
+        lines = _wrap2(text, font, size, _mw(1600)); lh = int(size * 1.08)
+        size = min(size, min(_fit(ln, font, size, _mw(1600)) for ln in lines))
+        y0 = OH // 2 - lh * len(lines) // 2
         for k, ln in enumerate(lines):
             col = accent if (kind == "question" and k == len(lines) - 1) else "white"
             dt.append(f"drawtext=fontfile={font}:text='{_esc(ln)}':fontsize={size}:fontcolor={col}:x=(w-tw)/2:{rise(y0 + k * lh, 0.08 * k)}:{al(0.08 * k)}")
@@ -479,16 +496,16 @@ def _black(el: dict, out: Path) -> Path:
     from .transcribe import is_filler
     t0 = el["k0"] / FPS; n = el["k1"] - el["k0"]
     ws = [(a, w) for a, _, w in el["ws"] if not is_filler(w)]
-    lines = _wrap2(" ".join(w for _, w in ws), SERIF, 66, 1500); f = ImageFont.truetype(SERIF, 66); lh = 80
-    dt, i, y = [], 0, 540 - lh * len(lines) // 2
+    lines = _wrap2(" ".join(w for _, w in ws), SERIF, 66, _mw(1500)); f = ImageFont.truetype(SERIF, 66); lh = 80
+    dt, i, y = [], 0, OH // 2 - lh * len(lines) // 2
     for ln in lines:
-        x = 960 - f.getlength(ln) / 2
+        x = OW / 2 - f.getlength(ln) / 2
         for wd in ln.split():
             ta = max(0.0, ws[i][0] - t0) if i < len(ws) else 0.0; i += 1
             dt.append(f"drawtext=fontfile={SERIF}:text='{_esc(wd)}':fontsize=66:fontcolor=white:x={x:.0f}:y={y + 60}-ascent:alpha='min(1\\,max(0\\,t-{ta:.2f})/0.18)'")
             x += f.getlength(wd + " ")
         y += lh
-    run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=black:s=1920x1080:r={FPS}", "-vf", ",".join(dt + ["format=yuv420p"]),
+    run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=black:s={OW}x{OH}:r={FPS}", "-vf", ",".join(dt + ["format=yuv420p"]),
          "-frames:v", str(n)] + render.ENC + [str(out)])
     return out
 
@@ -498,13 +515,13 @@ def _freeze(prev: Path, n: int, out: Path) -> Path:
     still = out.with_suffix(".png")
     run(["ffmpeg", "-v", "error", "-y", "-sseof", "-0.1", "-i", str(prev), "-update", "1", "-frames:v", "1", str(still)])
     run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", str(still), "-vf",
-         f"scale=3840:2160,zoompan=z='1+0.06*on/{n}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps={FPS},"
+         f"scale={OW * 2}:{OH * 2},zoompan=z='1+0.06*on/{n}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={OW}x{OH}:fps={FPS},"
          f"hue=s=0,eq=contrast=1.15,fade=t=in:st=0:d=0.1:color=white,format=yuv420p", "-frames:v", str(n)] + render.ENC + [str(out)])
     return out
 
 
 def _gap(n: int, out: Path) -> Path:
-    run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=black:s=1920x1080:r={FPS}", "-vf", "format=yuv420p",
+    run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=black:s={OW}x{OH}:r={FPS}", "-vf", "format=yuv420p",
          "-frames:v", str(n)] + render.ENC + [str(out)])
     return out
 
@@ -512,6 +529,8 @@ def _gap(n: int, out: Path) -> Path:
 def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removals, log=print, looks: list[dict] | None = None) -> list[Path]:
     """One trailer per requested look ({"flow", "style", "captions"}); footage renders are shared between looks."""
     from . import flows
+    global OW, OH
+    OW, OH = (1080, 1920) if proj.out_size[1] > proj.out_size[0] else (1920, 1080)
     tmp = proj.work_dir / "trailer"; tmp.mkdir(exist_ok=True)
     looks = list(looks or proj.outputs.trailer_styles or [{"flow": "classic"}])
     meta = tmp / "bites.json"
@@ -684,11 +703,12 @@ def _gradient(path: Path, mode: str):
     if path.exists():
         return
     import cv2
-    g = np.zeros((1080, 1920, 4), np.uint8)
+    g = np.zeros((OH, OW, 4), np.uint8)
     if mode == "bottom":
-        a = np.clip((np.arange(1080) - 560) / 520, 0, 1) ** 1.3 * 200; g[:, :, 3] = a[:, None].astype(np.uint8)
+        top = OH * 0.52
+        a = np.clip((np.arange(OH) - top) / (OH - top), 0, 1) ** 1.3 * 200; g[:, :, 3] = a[:, None].astype(np.uint8)
     else:
-        a = np.clip((1150 - np.arange(1920)) / 1150, 0, 1) ** 1.4 * 170
+        a = np.clip((OW * 0.6 - np.arange(OW)) / (OW * 0.6), 0, 1) ** 1.4 * 170
         if mode == "right":
             a = a[::-1]
         g[:, :, 3] = a[None, :].astype(np.uint8)
@@ -701,34 +721,35 @@ def title_card(proj: Project, fc, sync, tmp: Path, style: str = "cinematic") -> 
     t = (proj.limit[0] + proj.limit[1]) / 2 if proj.limit else sync["master"]["duration"] * 0.5
     fa = file_at(sync, wide.split(":")[0], t, t + 1) or (proj.master.files[0], t)
     bg = media.frame_grab(fa[0], fa[1], tmp / "card_bg.png", 1920)
+    dy = (OH - 1080) // 2                                # 9:16: the same layout, centred in the taller frame
     main = b.show_name.upper()
     sub = b.show_subtitle.upper()
     mf = SERIF if style == "documentary" else SEMI if style == "thriller" else SANS
     if style == "thriller":
         main = "  ".join(" ".join(wd) for wd in main.split())
-    lines = [f"drawtext=fontfile={mf}:text='{_esc(main if style != 'documentary' else b.show_name)}':fontsize={_fit(main, mf, 128, 1700)}:fontcolor=white:x=(w-tw)/2:y=330"]
+    lines = [f"drawtext=fontfile={mf}:text='{_esc(main if style != 'documentary' else b.show_name)}':fontsize={_fit(main, mf, 128, _mw(1700))}:fontcolor=white:x=(w-tw)/2:y={330 + dy}"]
     if sub:
         spaced = "   ".join(" ".join(word) for word in sub.split())      # "O F   P R O   A T H L E T E S"
-        lines.append(f"drawtext=fontfile={SEMI}:text='{_esc(spaced)}':fontsize={_fit(spaced, SEMI, 40, 1600)}:fontcolor={'white' if style in ('network', 'bright') else acc}:x=(w-tw)/2:y=480")
-    lines.append("drawbox=x=(iw-240)/2:y=560:w=240:h=4:color=white@0.8:t=fill")
+        lines.append(f"drawtext=fontfile={SEMI}:text='{_esc(spaced)}':fontsize={_fit(spaced, SEMI, 40, _mw(1600))}:fontcolor={'white' if style in ('network', 'bright') else acc}:x=(w-tw)/2:y={480 + dy}")
+    lines.append(f"drawbox=x=(iw-240)/2:y={560 + dy}:w=240:h=4:color=white@0.8:t=fill")
     if b.episode_label:
         el = b.episode_label.strip(); el = f"Episode {el}" if el.isdigit() else el            # "1" -> "EPISODE 1"
-        lines.append(f"drawtext=fontfile={SEMI}:text='{_esc(el.upper())}':fontsize=44:fontcolor=white@0.9:x=(w-tw)/2:y=610")
+        lines.append(f"drawtext=fontfile={SEMI}:text='{_esc(el.upper())}':fontsize=44:fontcolor=white@0.9:x=(w-tw)/2:y={610 + dy}")
     if b.guest_line:
-        lines.append(f"drawtext=fontfile={SANS}:text='{_esc(b.guest_line.upper())}':fontsize={_fit(b.guest_line.upper(), SANS, 76, 1600)}:fontcolor=white:x=(w-tw)/2:y=675")
+        lines.append(f"drawtext=fontfile={SANS}:text='{_esc(b.guest_line.upper())}':fontsize={_fit(b.guest_line.upper(), SANS, 76, _mw(1600))}:fontcolor=white:x=(w-tw)/2:y={675 + dy}")
     if b.guest_subline:
-        lines.append(f"drawtext=fontfile={MED}:text='{_esc(b.guest_subline)}':fontsize=40:fontcolor=white@0.85:x=(w-tw)/2:y=775")
+        lines.append(f"drawtext=fontfile={MED}:text='{_esc(b.guest_subline)}':fontsize=40:fontcolor=white@0.85:x=(w-tw)/2:y={775 + dy}")
     tune = (getattr(proj.outputs, "promo_tagline", "") or "").strip().upper()
     if style == "doac":                                  # podcast trailer: where to watch, quietly
         t_ = "  ".join(" ".join(x) for x in (tune or "FULL EPISODE OUT NOW").split())
-        lines.append(f"drawtext=fontfile={SEMI}:text='{_esc(t_)}':fontsize={_fit(t_, SEMI, 34, 1600)}:fontcolor={acc}:x=(w-tw)/2:y=880")
+        lines.append(f"drawtext=fontfile={SEMI}:text='{_esc(t_)}':fontsize={_fit(t_, SEMI, 34, _mw(1600))}:fontcolor={acc}:x=(w-tw)/2:y={880 + dy}")
     elif style == "network":                             # promo: the tune-in line, big and boxed
         t_ = tune or "WATCH THE FULL EPISODE"
-        lines.append(f"drawtext=fontfile={SANS2}:text='{_esc(t_)}':fontsize={_fit(t_, SANS2, 56, 1500)}:fontcolor={acc}:x=(w-tw)/2:y=870:box=1:boxcolor=white:boxborderw=18")
-    out = tmp / f"card_{style}.mp4"
+        lines.append(f"drawtext=fontfile={SANS2}:text='{_esc(t_)}':fontsize={_fit(t_, SANS2, 56, _mw(1500))}:fontcolor={acc}:x=(w-tw)/2:y={870 + dy}:box=1:boxcolor=white:boxborderw=18")
+    out = tmp / f"card_{style}_{OW}x{OH}.mp4"
     fin = "fade=t=in:st=0:d=0.12" if style == "hype" else "fade=t=in:st=0:d=0.6" if style == "documentary" else "fade=t=in:st=0:d=0.35"
     run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", str(bg), "-filter_complex",
-         "[0:v]scale=1920:1080,gblur=sigma=28,eq=brightness=-0.22:saturation=0.75,"
+         f"[0:v]scale={OW}:{OH}:force_original_aspect_ratio=increase,crop={OW}:{OH},gblur=sigma=28,eq=brightness=-0.22:saturation=0.75,"
          + {"network": f"drawbox=x=0:y=0:w=iw:h=ih:color={acc}@0.9:t=fill,", "doac": "drawbox=x=0:y=0:w=iw:h=ih:color=black@0.86:t=fill,",
             "bright": f"drawbox=x=0:y=0:w=iw:h=ih:color={acc}@0.88:t=fill,", "editorial": f"drawbox=x=0:y=0:w=iw:h=ih:color=0x0A0A0C@0.9:t=fill,drawbox=x=56:y=300:w=14:h=480:color={acc}:t=fill,",
             "thriller": "drawbox=x=0:y=0:w=iw:h=ih:color=black@0.8:t=fill,"}.get(style, "drawbox=x=0:y=0:w=iw:h=ih:color=black@0.35:t=fill,")

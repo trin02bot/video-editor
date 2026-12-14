@@ -273,6 +273,7 @@ def _run(proj: Project, only: list[str] | None, S: "Status") -> dict:
         if len(keep) < len(proj.cameras):
             S.log(f"trailer: skipping new camera {', '.join(c.id for c in proj.cameras if c not in keep)} - it joins on the next episode update")
             proj.cameras = keep
+            proj.skip_settings = True                   # the camera list is only trimmed for this run: nothing really changed
     if getattr(proj, "resync", False):                  # "fix the sound sync": re-line-up failed recordings, remix, re-render
         from . import sync as _sync
         moved = _sync.recheck(proj, S.log)
@@ -281,7 +282,8 @@ def _run(proj: Project, only: list[str] | None, S: "Status") -> dict:
                 (proj.work_dir / f"faces_{cid}.npz").unlink(missing_ok=True)
             _recut(proj)
         invalidate(proj, "audio")                       # remix either way: the mix leaves out anything untrusted
-    _settings_changed(proj, S.log)
+    if not getattr(proj, "skip_settings", False):
+        _settings_changed(proj, S.log)
     W, Hh = proj.out_size
     if int(proj.outputs.resolution) >= 2160 and W < 3840:
         S.log("episode: 4K requested but not every camera recorded 4K - delivering 1080p")
@@ -305,8 +307,8 @@ def _run(proj: Project, only: list[str] | None, S: "Status") -> dict:
             raise ValueError(f"Preview start ({proj.limit[0]/60:.1f} min) is past the end of the recording ({dur/60:.1f} min). Pick earlier minutes.")
         if proj.limit[1] > dur:
             proj.limit = (proj.limit[0], dur); S.log(f"preview: end moved to the end of the recording ({dur/60:.1f} min)")
-    if _trailer_only(proj, want):
-        proj.fast_words = True                        # the words only pick the trailer's moments: batched, greedy
+    if _trailer_only(proj, want) and not (proj.work_dir / "words.json").exists():
+        proj.fast_words = True                        # (a finished episode keeps its own transcript, so the same lines get picked)                        # the words only pick the trailer's moments: batched, greedy
     S.stage("transcribe"); segs = transcribe.run(proj, S.log)
     if _trailer_only(proj, want):                     # just a trailer: faces only around its lines, then straight to it
         return _fast_trailer(proj, sy, segs, S)

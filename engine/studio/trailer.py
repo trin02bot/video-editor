@@ -535,6 +535,11 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
     looks = list(looks or proj.outputs.trailer_styles or [{"flow": "classic"}])
     meta = tmp / "bites.json"
     lines = None
+    nf = tmp / "bites_notes.txt"                         # new producer's notes: pick the lines again
+    notes = proj.outputs.trailer_notes or ""
+    if meta.exists() and (nf.read_text() if nf.exists() else "") != notes:
+        meta.unlink()
+    nf.write_text(notes)
     if meta.exists():
         bites = json.loads(meta.read_text())
     else:

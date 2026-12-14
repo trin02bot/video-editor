@@ -52,6 +52,22 @@ def transcribe_array(x: np.ndarray, model, prompt: str, offset: float = 0.0) -> 
     return out
 
 
+def transcribe_fast(x: np.ndarray, model, prompt: str, offset: float = 0.0) -> list[dict]:
+    """Batched (all CPU cores / the GPU at once), greedy decoding: several times faster, for runs where the words only
+    pick moments (trailer only). Falls back to the regular pass if the batched pipeline isn't available."""
+    from faster_whisper import BatchedInferencePipeline
+    bp = BatchedInferencePipeline(model=model)
+    segs, _ = bp.transcribe(x, language="en", beam_size=1, word_timestamps=True, batch_size=16,
+                            initial_prompt=prompt, condition_on_previous_text=False)
+    out = []
+    for s in segs:
+        ws = s.words or []
+        text = " ".join(w.word.strip() for w in ws if not is_filler(w.word)) or s.text.strip()
+        out.append({"start": s.start + offset, "end": s.end + offset, "text": re.sub(r"\s+([,.?!])", r"\1", text),
+                    "words": [[w.start + offset, w.end + offset, w.word.strip()] for w in ws]})
+    return out
+
+
 def run(proj: Project, log=print) -> list[dict]:
     out = proj.work_dir / "transcript.json"
     if out.exists():
@@ -61,7 +77,14 @@ def run(proj: Project, log=print) -> list[dict]:
     a, b = proj.limit or (0, len(x) / 16000)
     log(f"transcribe: {b - a:.0f}s with whisper {proj.whisper_model}")
     model = _model(proj.whisper_model)
-    segs = transcribe_array(x[int(a * 16000):int(b * 16000)], model, prompt_for(proj), offset=a)
+    segs = None
+    if getattr(proj, "fast_words", False):
+        try:
+            segs = transcribe_fast(x[int(a * 16000):int(b * 16000)], model, prompt_for(proj), offset=a)
+        except Exception as e:
+            log(f"transcribe: batched pass unavailable ({str(e)[:80]}), using the regular one")
+    if segs is None:
+        segs = transcribe_array(x[int(a * 16000):int(b * 16000)], model, prompt_for(proj), offset=a)
     out.write_text(json.dumps(segs))
     return segs
 

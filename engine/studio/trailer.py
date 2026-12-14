@@ -727,32 +727,6 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
             first = [a for a, e, w in words if float(b["start"]) <= a < float(b["end"])]
             if first:                                    # no dead air before the first word
                 b["start"] = max(float(b["start"]), first[0] - 0.12)
-    for rw in proj.outputs.trailer_words or []:          # the producer's wording for a caption
-        m = str(rw.get("match", "")).strip().upper()
-        ph = " ".join(_norm(x) for x in str(rw.get("said", "")).split())    # or by words spoken in the line
-        for b in bites:
-            sp = " ".join(_norm(w) for a, e, w in words if a >= float(b.get("start") or 0) - 0.3 and e <= float(b.get("end") or 0) + 0.3) if ph else ""
-            if (m and str(b.get("big", "")).strip().upper() == m) or (ph and ph in sp):
-                b.update({k: rw[k] for k in ("lead", "big", "serif") if k in rw}); b["_fixed"] = True
-    if proj.outputs.trailer_all_words:
-        for b in bites:
-            b["_all"] = True
-    if OH > OW:                                          # 9:16: captions are the exact words said, in order, around the highlighted word
-        from .transcribe import is_filler
-        for b in bites:
-            if b.get("start") is None or b.get("_fixed"):
-                continue
-            sp = [w.strip() for a, e, w in words if float(b["start"]) - 0.05 <= a < float(b["end"]) and not is_filler(w) and w.strip()]
-            nz = [_norm(w) for w in sp]
-            if not sp:
-                continue
-            bw = [_norm(x) for x in str(b.get("big", "")).split() if _norm(x)]
-            i = next((k for k in range(len(nz)) if bw and nz[k:k + len(bw)] == bw), None)
-            if i is None:                                # the keyword isn't said word for word: use the strongest word that is
-                i = max(range(len(sp)), key=lambda k: len(nz[k])); bw = [nz[i]]
-            j = i + len(bw)
-            b["lead"] = " ".join(sp[max(0, i - 5):i]); b["big"] = " ".join(sp[i:j]).strip(".,?!").upper()
-            b["serif"] = " ".join(sp[j:j + 6]).rstrip(",")
     spoken = lambda b: " ".join(_norm(w) for a, e, w in words if a >= float(b["start"]) - 0.3 and e <= float(b["end"]) + 0.3)
     t_ = 0.0
     for b in bites:                                      # the lines, for the job log (private to the project)
@@ -787,6 +761,32 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
             t += float(b["end"]) - float(b["start"])
         if best is not None:
             log(f"trailer: took out the line at about {near:.0f}s as asked"); bites = bites[:best[1]] + bites[best[1] + 1:]
+    for rw in proj.outputs.trailer_words or []:          # the producer's wording for a caption
+        m = str(rw.get("match", "")).strip().upper()
+        ph = " ".join(_norm(x) for x in str(rw.get("said", "")).split())    # or by words spoken in the line
+        for b in bites:
+            sp = " ".join(_norm(w) for a, e, w in words if a >= float(b.get("start") or 0) - 0.3 and e <= float(b.get("end") or 0) + 0.3) if ph else ""
+            if (m and str(b.get("big", "")).strip().upper() == m) or (ph and ph in sp):
+                b.update({k: rw[k] for k in ("lead", "big", "serif") if k in rw}); b["_fixed"] = True
+    if proj.outputs.trailer_all_words:
+        for b in bites:
+            b["_all"] = True
+    if OH > OW:                                          # 9:16: captions are the exact words said, in order, around the highlighted word
+        from .transcribe import is_filler
+        for b in bites:
+            if b.get("start") is None or b.get("_fixed"):
+                continue
+            sp = [w.strip() for a, e, w in words if float(b["start"]) - 0.05 <= a < float(b["end"]) and not is_filler(w) and w.strip()]
+            nz = [_norm(w) for w in sp]
+            if not sp:
+                continue
+            bw = [_norm(x) for x in str(b.get("big", "")).split() if _norm(x)]
+            i = next((k for k in range(len(nz)) if bw and nz[k:k + len(bw)] == bw), None)
+            if i is None:                                # the keyword isn't said word for word: use the strongest word that is
+                i = max(range(len(sp)), key=lambda k: len(nz[k])); bw = [nz[i]]
+            j = i + len(bw)
+            b["lead"] = " ".join(sp[max(0, i - 5):i]); b["big"] = " ".join(sp[i:j]).strip(".,?!").upper()
+            b["serif"] = " ".join(sp[j:j + 6]).rstrip(",")
     drop = [" ".join(_norm(x) for x in str(p).split()) for p in (proj.outputs.trailer_exclude or []) if str(p).strip()]
     if drop:                                             # lines the producer took out
         def said(b):

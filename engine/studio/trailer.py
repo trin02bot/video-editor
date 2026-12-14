@@ -771,6 +771,32 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
             t += float(b["end"]) - float(b["start"])
         if best is not None:
             log(f"trailer: took out the line at about {near:.0f}s as asked"); bites = bites[:best[1]] + bites[best[1] + 1:]
+    for ad in proj.outputs.trailer_add or []:            # producer: add a moment by its words, as whole sentences
+        toks = [_norm(x) for x in str(ad.get("said", "")).split() if _norm(x)]
+        nz = [_norm(w) for _, _, w in words]
+        hit = None
+        for i in range(len(nz)):                         # every word of the phrase within a short stretch, in order
+            if toks and nz[i] == toks[0]:
+                j, k = i, 1
+                while k < len(toks) and j < i + len(toks) * 3:
+                    j += 1
+                    if j < len(nz) and nz[j] == toks[k]:
+                        k += 1
+                if k == len(toks):
+                    hit = (i, j); break
+        if hit is None:
+            log(f"trailer: could not find \"{ad.get('said')}\" to add"); continue
+        i, j = hit
+        while i > 0 and words[i - 1][2].rstrip()[-1:] not in ".?!" and words[hit[0]][0] - words[i - 1][0] < 6:
+            i -= 1
+        while j < len(words) - 1 and words[j][2].rstrip()[-1:] not in ".?!" and words[j][1] - words[hit[1]][1] < 6:
+            j += 1
+        after = words[j + 1][0] - 0.04 if j + 1 < len(words) else words[j][1] + 0.25
+        nb = {"start": max(0.0, words[i][0] - 0.12), "end": min(words[j][1] + 0.25, after), "_hard_end": True, "big": ""}
+        at = int(ad.get("at", -1))
+        pos = len([b for b in bites if b.get("start") is not None]) if at < 0 else at
+        bites = bites[:pos] + [nb] + bites[pos:]
+        log(f"trailer: added the \"{ad.get('said')}\" moment ({nb['end'] - nb['start']:.1f}s) as line {pos + 1}")
     for rw in proj.outputs.trailer_words or []:          # the producer's wording for a caption
         m = str(rw.get("match", "")).strip().upper()
         ph = " ".join(_norm(x) for x in str(rw.get("said", "")).split())    # or by words spoken in the line

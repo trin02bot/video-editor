@@ -3,6 +3,10 @@ name: Worker logs
 # Read-only: prints the last ~2 minutes of the Modal app's logs and its recent containers.
 on:
   workflow_dispatch:
+    inputs:
+      path:
+        description: "folder on the data volume to list (names only)"
+        default: "/"
 
 jobs:
   logs:
@@ -18,6 +22,7 @@ jobs:
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
         run: |
           modal app list
-          modal volume ls studio-data / | head -20 || true
+          modal volume ls studio-data "${{ inputs.path || '/' }}" | head -80 || true
+          [ "${{ inputs.path }}" != "" ] && [ "${{ inputs.path }}" != "/" ] && exit 0
           modal container list || true
           timeout 150 modal app logs video-editor-studio || true

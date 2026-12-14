@@ -722,6 +722,26 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
             j = i + len(bw)
             b["lead"] = " ".join(sp[max(0, i - 5):i]); b["big"] = " ".join(sp[i:j]).strip(".,?!").upper()
             b["serif"] = " ".join(sp[j:j + 6]).rstrip(",")
+    spoken = lambda b: " ".join(_norm(w) for a, e, w in words if a >= float(b["start"]) - 0.3 and e <= float(b["end"]) + 0.3)
+    for ex in proj.outputs.trailer_extend or []:        # producer: let this line finish its sentence
+        ph = " ".join(_norm(x) for x in str(ex).split())
+        for b in bites:
+            if b.get("start") is not None and ph and ph in spoken(b):
+                en = float(b["end"])
+                nxt = [w[1] for w in words if en - 0.3 < w[1] <= en + 12 and w[2].rstrip()[-1:] in ".?!"]
+                if nxt:
+                    b["end"] = nxt[0] + 0.3; log(f"trailer: line finishes its sentence (+{nxt[0] + 0.3 - en:.1f}s)")
+    for cut in proj.outputs.trailer_cut or []:           # producer: {"said": phrase, "near": seconds into the trailer} - drop that one line
+        ph = " ".join(_norm(x) for x in str(cut.get("said", "")).split()); near = float(cut.get("near", 0) or 0)
+        t, best = 0.0, None
+        for k, b in enumerate(bites):
+            if b.get("start") is None:
+                continue
+            if ph and ph in spoken(b) and (best is None or abs(t - near) < best[0]):
+                best = (abs(t - near), k)
+            t += float(b["end"]) - float(b["start"])
+        if best is not None:
+            log(f"trailer: took out the line at about {near:.0f}s as asked"); bites = bites[:best[1]] + bites[best[1] + 1:]
     drop = [" ".join(_norm(x) for x in str(p).split()) for p in (proj.outputs.trailer_exclude or []) if str(p).strip()]
     if drop:                                             # lines the producer took out
         def said(b):

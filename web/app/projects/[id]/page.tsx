@@ -374,6 +374,19 @@ export default function ProjectPage({ params }: { params: { id: string } }) {
             <div key={x} className={i < flowStep || (i === 2 && working) ? "done" : i === flowStep ? "now" : ""}>{i + 1}. {x}</div>
           ))}
         </div>
+        {trailers.length > 0 && (
+          <div className="card" style={{ marginBottom: 20 }}>
+            <strong>Your trailer</strong> <span className="dim" style={{ fontSize: 13 }}>· ready to watch and download</span>
+            <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(260px, 360px))", marginTop: 12 }}>
+              {[...trailers].reverse().slice(0, 1).map((d) => (
+                <div key={d.id}>
+                  {urls[d.id] ? <video className="thumb" style={{ maxHeight: "70vh", width: "100%", borderRadius: 18, background: "#000" }} controls playsInline preload="metadata" src={`${urls[d.id]}#t=0.1`} /> : <div className="ph" style={{ aspectRatio: "9/16" }} />}
+                  <div className="row" style={{ marginTop: 12 }}>{urls[`dl:${d.id}`] && <a className="btn dl" href={urls[`dl:${d.id}`]}><Icon name="download" size={16} />Download</a>}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       {unfinished.length > 0 && (<>
         <h2 id="uploads">Finish <em>uploading.</em></h2>
         <div className="card">

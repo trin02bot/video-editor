@@ -319,6 +319,18 @@ def _run(proj: Project, only: list[str] | None, S: "Status") -> dict:
         final_master = audio.level(proj, path, segs, S.log, src=audio.master48(proj))
     ep_dir = proj.work_dir / "episode"; ep_dir.mkdir(exist_ok=True)
     tl_audio = audio.timeline(final_master, keep, ep_dir / "audio.wav")
+    trailer_done = False
+    if (want("trailer") and proj.outputs.trailer and proj.limit is None and proj.out_size[1] > proj.out_size[0]
+            and want("episode") and proj.outputs.full_episode):
+        # vertical shows: the trailer first, rendered straight from the edit (a few minutes), before the long episode
+        S.stage("trailer")
+        try:
+            edl_t = titles.attach(proj, edl_tl, [], W, Hh, S.log, fc)
+            t = trailer.build_vertical(proj, path, segs, removals, None, keep, S.log, direct=(sy, gains, edl_t, tl_audio, W, Hh))
+            if t:
+                out["trailers"] = [str(x) for x in t]; S.output("trailers", out["trailers"]); trailer_done = True
+        except Exception as e:
+            S.log(f"trailer: will be cut from the episode instead ({str(e).splitlines()[0][:160]})")
     if want("episode") and proj.outputs.full_episode:
         S.stage("episode")
         edl_r = titles.attach(proj, edl_tl, tags, W, Hh, S.log, fc)
@@ -348,7 +360,7 @@ def _run(proj: Project, only: list[str] | None, S: "Status") -> dict:
             pdir = proj.out_dir / "parts"; pdir.mkdir(exist_ok=True)
             out["parts"] = [str(p) for p in render.parts(proj, edl_tl, video, tl_audio, pdir, proj.outputs.parts_max_seconds)]
             S.output("parts", out["parts"])
-    if want("trailer") and proj.outputs.trailer:
+    if want("trailer") and proj.outputs.trailer and not trailer_done:
         S.stage("trailer")
         try:
             ep = proj.out_dir / f"{proj.name}.mp4"

@@ -784,6 +784,18 @@ def build(proj: Project, sync, fc, path, segs, gains, final_audio: Path, removal
                         k += 1
                 if k == len(toks):
                     hit = (i, j); break
+        if hit is None:                                  # looser: the stretch that holds the most of the phrase's words
+            want = set(toks); best = (0, None)
+            for i in range(len(nz)):
+                if nz[i] in want:
+                    sc = len(want & set(nz[max(0, i - 12):i + 12]))
+                    if sc > best[0]:
+                        best = (sc, i)
+            if best[1] is not None and best[0] >= max(2, (len(want) + 1) // 2):
+                hit = (best[1], best[1])
+            for i in range(len(nz)):                     # (job log, private: where the key words were heard)
+                if toks and nz[i] == max(toks, key=len):
+                    log(f"trailer: heard near {words[i][0]:.0f}s: {' '.join(w for _, _, w in words[max(0, i - 12):i + 12])}")
         if hit is None:
             log(f"trailer: could not find \"{ad.get('said')}\" to add"); continue
         i, j = hit

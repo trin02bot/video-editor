@@ -359,7 +359,10 @@ def parts(proj: Project, edl_tl: list[dict], video: Path, audio_wav: Path, out_d
     total = t; bounds = [0]; target = int(max_s * FPS)
     while total - bounds[-1] > target * 1.3:
         want = bounds[-1] + target
-        bounds.append(min((x for x in starts if x > bounds[-1] + target * 2 // 3), key=lambda x: abs(x - want)))
+        cands = [x for x in starts if x > bounds[-1] + target * 2 // 3]
+        if not cands:                                    # no camera change left to cut on (e.g. a one-camera edit)
+            break
+        bounds.append(min(cands, key=lambda x: abs(x - want)))
     bounds.append(total)
     n = len(bounds) - 1; files = []
     for i, (k0, k1) in enumerate(zip(bounds, bounds[1:]), 1):

@@ -462,6 +462,7 @@ def synced_export(job, proj):
         deliver(o, f"SYNCED - Camera {c.id} (full show, starts 0:00)", "video/mp4")
         done += 1; update("jobs", jid, progress=done / max(1, len(cams)))
     update("jobs", jid, status="done", stage="done", progress=1.0, finished_at="now()")
+    update("projects", pid, status="review")          # claiming the job marked the episode as editing
 
 
 def handle(job):

@@ -430,7 +430,7 @@ def synced_export(job, proj):
         dest = f"{org}/{pid}/{jid}/{path.name}"
         upload("deliverables", dest, path, ctype)
         insert("deliverables", project_id=pid, job_id=jid, kind="trailer_preview", title=title, storage_path=dest, bytes=path.stat().st_size)
-    if clean.exists():
+    if clean.exists() and not params.get("audio"):
         a = out / f"{show}_Clean_Audio.m4a"
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(clean), "-c:a", "aac", "-b:a", "256k", str(a)], check=True)
         deliver(a, f"SYNCED - Clean audio (full show, starts 0:00)", "audio/mp4"); log("synced export: clean audio ready")
@@ -454,12 +454,13 @@ def synced_export(job, proj):
             fc += f"[bg{k}][v{k}]overlay=eof_action=pass[bg{k + 1}];"
         fc = fc.rstrip(";")
         o = out / f"{show}_Camera_{c.id}_synced.mp4"
-        cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(master)] + ins + ["-filter_complex", fc, "-map", f"[bg{len(chains)}]"]
-        cmd += (["-map", "0:a", "-c:a", "aac", "-b:a", "192k"] if c.master_audio else [])
+        snd = clean if (params.get("audio") and clean.exists()) else master          # the show's sound, on the same clock
+        cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(snd)] + ins + ["-filter_complex", fc, "-map", f"[bg{len(chains)}]"]
+        cmd += (["-map", "0:a", "-c:a", "aac", "-b:a", "192k"] if (c.master_audio or params.get("audio")) else [])
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-t", f"{dur:.3f}", "-movflags", "+faststart", str(o)]
         log(f"synced export: camera {c.id} ({len(chains)} file(s))")
         subprocess.run(cmd, check=True, capture_output=True, timeout=4 * 3600)
-        deliver(o, f"SYNCED - Camera {c.id} (full show, starts 0:00)", "video/mp4")
+        deliver(o, f"SYNCED - Camera {c.id}" + (" with sound" if params.get("audio") else "") + " (full show)", "video/mp4")
         done += 1; update("jobs", jid, progress=done / max(1, len(cams)))
     update("jobs", jid, status="done", stage="done", progress=1.0, finished_at="now()")
     update("projects", pid, status="review")          # claiming the job marked the episode as editing

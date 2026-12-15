@@ -407,6 +407,63 @@ def reel_job(job):
         update("projects", pid, status="failed")
 
 
+def synced_export(job, proj):
+    """Every camera as its own full-length file on the master clock (all start at 0:00, same length) plus the clean
+    soundtrack, for hand editing in any editor: drop them on tracks at 0:00 and they are in sync."""
+    import re, subprocess
+    from . import media
+    jid, pid = job["id"], job["project_id"]
+    params = job.get("params") or {}
+    log = lambda m: (print(m, flush=True), update("jobs", jid, log=[m]))
+    sync = json.loads((proj.work_dir / "sync.json").read_text())
+    master = proj.work_dir / "audio" / "master48.wav"
+    clean = proj.work_dir / "audio" / "master_final.wav"
+    dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(master)],
+                               capture_output=True, text=True).stdout.strip())
+    out = proj.work_dir / "synced_export"; out.mkdir(exist_ok=True)
+    org = select("projects", id=pid)[0]["org_id"]
+    show = re.sub(r"[^A-Za-z0-9]+", "_", proj.name).strip("_")
+    manual = {**(proj.outputs.camera_offsets or {}), **(params.get("offsets") or {})}
+    cams = [c for c in proj.cameras if not params.get("cameras") or c.id in params["cameras"]]
+    done = 0
+    def deliver(path: Path, title: str, ctype: str):
+        dest = f"{org}/{pid}/{jid}/{path.name}"
+        upload("deliverables", dest, path, ctype)
+        insert("deliverables", project_id=pid, job_id=jid, kind="trailer_preview", title=title, storage_path=dest, bytes=path.stat().st_size)
+    if clean.exists():
+        a = out / f"{show}_Clean_Audio.m4a"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(clean), "-c:a", "aac", "-b:a", "256k", str(a)], check=True)
+        deliver(a, f"SYNCED - Clean audio (full show, starts 0:00)", "audio/mp4"); log("synced export: clean audio ready")
+    for c in cams:
+        ins, chains = [], []
+        for f in c.files:
+            s = sync["files"].get(f)
+            off, slope = (float(s["offset"]), float(s.get("slope", 0.0))) if s else (None, 0.0)
+            if c.id in manual:
+                off, slope = float(manual[c.id]) if len(c.files) == 1 or s is None else off, slope if s else 0.0
+            if off is None:
+                log(f"synced export: camera {c.id} file not lined up - skipped"); continue
+            k = len(ins); ins += ["-i", f]
+            cut = max(0.0, -off / (1 + slope))
+            chains.append(f"[{k + 1}:v]trim=start={cut:.3f},setpts=(PTS-STARTPTS)*{1 + slope:.8f}+{max(off, 0.0):.3f}/TB,"
+                          f"scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=30[v{k}]")
+        if not chains:
+            continue
+        fc = f"color=black:s=1920x1080:r=30:d={dur:.3f}[bg0];" + ";".join(chains) + ";"
+        for k in range(len(chains)):
+            fc += f"[bg{k}][v{k}]overlay=eof_action=pass[bg{k + 1}];"
+        fc = fc.rstrip(";")
+        o = out / f"{show}_Camera_{c.id}_synced.mp4"
+        cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(master)] + ins + ["-filter_complex", fc, "-map", f"[bg{len(chains)}]"]
+        cmd += (["-map", "0:a", "-c:a", "aac", "-b:a", "192k"] if c.master_audio else [])
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-t", f"{dur:.3f}", "-movflags", "+faststart", str(o)]
+        log(f"synced export: camera {c.id} ({len(chains)} file(s))")
+        subprocess.run(cmd, check=True, capture_output=True, timeout=4 * 3600)
+        deliver(o, f"SYNCED - Camera {c.id} (full show, starts 0:00)", "video/mp4")
+        done += 1; update("jobs", jid, progress=done / max(1, len(cams)))
+    update("jobs", jid, status="done", stage="done", progress=1.0, finished_at="now()")
+
+
 def handle(job):
     busy = [j for j in select("jobs", project_id=job["project_id"], status="running") if j["id"] != job["id"]]
     if job["kind"] == "delete":                       # delete the whole project (rows cascade, this job included)
@@ -424,7 +481,7 @@ def handle(job):
         reel_job(job); return
     # same episode already being edited on another machine (a preview works in its own folder, so it can run alongside)
     trailer_only = job["kind"] == "redo" and (job.get("params") or {}).get("only") == ["trailer"]
-    if busy and job["kind"] not in ("inspect", "audio_check", "preview") and not trailer_only:   # a trailer redo has its own folder
+    if busy and job["kind"] not in ("inspect", "audio_check", "preview", "synced_export") and not trailer_only:   # a trailer redo has its own folder
         update("jobs", job["id"], status="failed", finished_at="now()",
                error="Skipped: this episode is already being edited. Wait for that edit to finish.")
         return
@@ -460,6 +517,13 @@ def handle(job):
             proj.performance = social.performance(select("projects", id=job["project_id"])[0]["org_id"])
         except Exception as e:
             print("performance history skipped:", e, flush=True)
+    if job["kind"] == "synced_export":                 # every camera lined up on the master clock, for hand editing
+        try:
+            synced_export(job, proj)
+        except Exception as e:
+            print("synced export failed:", e, flush=True)
+            update("jobs", job["id"], status="failed", finished_at="now()", error=f"Synced export failed: {str(e)[:300]}")
+        return
     if job["kind"] == "preview":                       # previews work in their own folder: report from there
         proj.limit = (float(params["start"]), float(params["end"]))
         proj.work_dir = proj.work_dir / f"preview_{int(proj.limit[0])}_{int(proj.limit[1])}"; proj.work_dir.mkdir(parents=True, exist_ok=True)

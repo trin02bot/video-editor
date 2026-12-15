@@ -425,6 +425,7 @@ def synced_export(job, proj):
     show = re.sub(r"[^A-Za-z0-9]+", "_", proj.name).strip("_")
     manual = {**(proj.outputs.camera_offsets or {}), **(params.get("offsets") or {})}
     cams = [c for c in proj.cameras if not params.get("cameras") or c.id in params["cameras"]]
+    vert = bool(params.get("vertical")); W, H = (1080, 1920) if vert else (1920, 1080)     # 9:16, the camera's own framing (no crop)
     done = 0
     def deliver(path: Path, title: str, ctype: str):
         dest = f"{org}/{pid}/{jid}/{path.name}"
@@ -446,21 +447,21 @@ def synced_export(job, proj):
             k = len(ins); ins += ["-i", f]
             cut = max(0.0, -off / (1 + slope))
             chains.append(f"[{k + 1}:v]trim=start={cut:.3f},setpts=(PTS-STARTPTS)*{1 + slope:.8f}+{max(off, 0.0):.3f}/TB,"
-                          f"scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=30[v{k}]")
+                          f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,fps=30[v{k}]")
         if not chains:
             continue
-        fc = f"color=black:s=1920x1080:r=30:d={dur:.3f}[bg0];" + ";".join(chains) + ";"
+        fc = f"color=black:s={W}x{H}:r=30:d={dur:.3f}[bg0];" + ";".join(chains) + ";"
         for k in range(len(chains)):
             fc += f"[bg{k}][v{k}]overlay=eof_action=pass[bg{k + 1}];"
         fc = fc.rstrip(";")
-        o = out / f"{show}_Camera_{c.id}_synced.mp4"
+        o = out / f"{show}_Camera_{c.id}_synced{'_9x16' if vert else ''}.mp4"
         snd = clean if (params.get("audio") and clean.exists()) else master          # the show's sound, on the same clock
         cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(snd)] + ins + ["-filter_complex", fc, "-map", f"[bg{len(chains)}]"]
         cmd += (["-map", "0:a", "-c:a", "aac", "-b:a", "192k"] if (c.master_audio or params.get("audio")) else [])
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-t", f"{dur:.3f}", "-movflags", "+faststart", str(o)]
         log(f"synced export: camera {c.id} ({len(chains)} file(s))")
         subprocess.run(cmd, check=True, capture_output=True, timeout=4 * 3600)
-        deliver(o, f"SYNCED - Camera {c.id}" + (" with sound" if params.get("audio") else "") + " (full show)", "video/mp4")
+        deliver(o, f"SYNCED - Camera {c.id}" + (" with sound" if params.get("audio") else "") + " (full show" + (", 9x16" if vert else "") + ")", "video/mp4")
         done += 1; update("jobs", jid, progress=done / max(1, len(cams)))
     update("jobs", jid, status="done", stage="done", progress=1.0, finished_at="now()")
     update("projects", pid, status="review")          # claiming the job marked the episode as editing

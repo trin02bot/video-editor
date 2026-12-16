@@ -9,6 +9,7 @@ Unlike shorts.build, the moments aren't chosen by the model: the job says exactl
                                                # opening on two people, one above the other ("split" seconds, default 2.5)
                                                # a pair ([start, ["a", "b"]]) shows both: a on top, b below
       "wear": {"a": "#335577", ...},           # optional: find the people in "shots" by the color of their top
+      "place": {"C": 3122.0},                  # optional, with "wear": a camera not in the edit yet, and when it starts
       "n": 7, "suffix": "Speaker view",        # optional: clip number and file name ending
       "cam": "B",                              # preferred camera (falls back to one that has the shot)
       "fix": {"heard": "correct"}              # caption spellings
@@ -174,6 +175,50 @@ def stacked(top: Path, bottom: Path, out: Path) -> Path:
     return out
 
 
+def clip_view(proj, sync, c: dict, cams: list[str], t0: float, t1: float, log=print):
+    """The project as this clip sees it: faces tracked afresh on each camera around the clip, named left to right
+    (seat1, seat2, ...), so nothing depends on how the cameras were described. Nothing is saved to the project."""
+    import copy
+    from dataclasses import replace
+
+    import numpy as np
+    from . import faces, media
+    from .sync import file_at
+    sync = copy.deepcopy(sync); pool = {x.id: x for x in list(getattr(proj, "all_cameras", [])) + list(proj.cameras)}
+    for cid, off in (c.get("place") or {}).items():
+        f = pool[cid].files[0]; dur = float(media.probe(f)["duration"])
+        sync["files"][f] = {"camera": cid, "duration": dur, "offset": float(off), "slope": 0.0, "residual_ms": 0.0, "ok": True, "by": "manual", "valid": [0.0, dur]}
+    fc, use, N = {}, [], int(sync["master"]["duration"] * faces.RATE) + 1
+    for cid in cams:
+        a, b = max(0.0, t0 - 1), t1 + 1; fa = file_at(sync, cid, a, b, margin=0.0) or file_at(sync, cid, t0, t1, margin=0.0)
+        if not fa:
+            log(f"who: camera {cid} has no picture here"); continue
+        a = a if file_at(sync, cid, a, b, margin=0.0) else t0
+        rows = faces._detect_file(fa[0], fa[1], (b if a < t0 else t1) - a, 1280 if faces._is_4k(fa[0]) else 960)
+        if len(rows):
+            rows = rows[rows[:, 2] < 0.85]
+        if not len(rows):
+            log(f"who: camera {cid} shows no faces here"); continue
+        counts = np.unique(rows[:, 0], return_counts=True)[1]; k = int(np.bincount(counts).argmax())
+        cam = replace(pool[cid], order=[f"seat{i + 1}" for i in range(k)], frontal=[f"seat{i + 1}" for i in range(k)], master_audio=cid == proj.master.id)
+        fc[cid] = faces._assign(rows, cam, N, lambda t, o=a - fa[1]: t + o); use.append(cam)
+        log(f"who: camera {cid} shows {k} people")
+    rest = [x for x in proj.cameras if x.id not in {u.id for u in use}]
+    return replace(proj, cameras=use + rest), sync, fc
+
+
+def clear(proj, fc, cam: str, pid: str, t0: float, t1: float, crop: list[int]) -> list[int]:
+    """Narrow or move a 9:16 crop so no part of another head is in it (down to a 2.1x enlargement)."""
+    x, y, w, h = crop; W, H = framing._src(proj, cam)
+    L, R = framing._bounds(fc, proj, cam, [pid], t0, t1, W)
+    m, _ = framing.F.median_pos(fc, cam, pid, t0, t1)
+    if m is None or (x >= L and x + w <= R):
+        return crop
+    w2 = int(min(w, max(R - L, 1080 / 2.1))) // 2 * 2; h2 = round(w2 * 16 / 9) // 2 * 2
+    x2 = int(min(max(m[0] * W - w2 / 2, min(L, R - w2)), max(R - w2, L))); x2 = max(0, min(x2, W - w2))
+    return [x2, int(min(max(m[1] * H - h2 * 0.32, 0), H - h2)), w2, h2]
+
+
 def wearing(proj, sync, fc, wear: dict, cams: list[str], t0: float, t1: float, log=print) -> dict[str, dict[str, str]]:
     """{person: {camera: that camera's name for them}}, matched by the color of what they wear under each face.
     A person in the clip with no color given is whoever is left over on the main camera."""
@@ -237,8 +282,11 @@ def build(proj, sync, fc, segs, gains, final_audio: Path, clips, log=print, on_c
             edl, files = [], []
             split, at = [], 0.0
             if c["shots"] == "auto" or c.get("wear"):
+                P, Y, C = proj, sync, fc                # (per clip: the project, timing and faces as this clip sees them)
                 if c.get("wear"):
-                    who = wearing(proj, sync, fc, c["wear"], list(dict.fromkeys([c["cam"], proj.master.id])), c["frames"][0][0] / FPS, c["frames"][-1][1] / FPS, log)
+                    a0, a1 = c["frames"][0][0] / FPS, c["frames"][-1][1] / FPS; cams = list(dict.fromkeys([c["cam"], proj.master.id]))
+                    P, Y, C = clip_view(proj, sync, c, cams, a0, a1, log)
+                    who = wearing(P, Y, C, c["wear"], [x for x in cams if x in C], a0, a1, log)
                     plan = [{**s, "who": tuple(s["who"]) if isinstance(s["who"], list) else s["who"]} for s in edit_list(c)]
                 else:
                     if talk is None or talk[2] != c["cam"]:
@@ -250,14 +298,16 @@ def build(proj, sync, fc, segs, gains, final_audio: Path, clips, log=print, on_c
                     t0, t1 = s["k0"] / FPS, s["k1"] / FPS; pair = s["who"] if isinstance(s["who"], tuple) else (s["who"],); f2 = []
                     punch = PUNCH if len(pair) == 1 and last and last[0] == pair and not last[2] and s["part"] != last[1] else 1.0
                     for i, w in enumerate(pair):
-                        cam = c["cam"] if c["cam"] in who[w] and file_at(sync, c["cam"], t0, t1, margin=0.0) else \
+                        cam = c["cam"] if c["cam"] in who[w] and file_at(Y, c["cam"], t0, t1, margin=0.0) else \
                             proj.master.id if proj.master.id in who[w] else next(iter(who[w]))
-                        crop = framing.vertical(proj, fc, cam, who[w][cam], t0, t1, punch)
+                        crop = framing.vertical(P, C, cam, who[w][cam], t0, t1, punch)
+                        if c.get("wear"):
+                            crop = clear(P, C, cam, who[w][cam], t0, t1, crop)
                         if len(pair) == 2:
-                            H = framing._src(proj, cam)[1]; m, _ = framing.F.median_pos(fc, cam, who[w][cam], t0, t1)
+                            H = framing._src(P, cam)[1]; m, _ = framing.F.median_pos(C, cam, who[w][cam], t0, t1)
                             crop = panel(crop, i == 0, H, (m[1] if m is not None else 0.35) * H)
                         e = {"k0": s["k0"], "k1": s["k1"], "shot": f"{cam}:vertical:{who[w][cam]}", "crop": crop}
-                        f2 += render.render_segments(proj, sync, gains, [e], tmp / "seg", 1080, 960 if len(pair) == 2 else 1920)
+                        f2 += render.render_segments(P, Y, gains, [e], tmp / "seg", 1080, 960 if len(pair) == 2 else 1920)
                         log(f"  {t0:.1f}-{t1:.1f} {w} on camera {cam} ({who[w][cam]}), crop {crop}")
                     files.append(f2[0] if len(f2) == 1 else stacked(f2[0], f2[1], tmp / f"two_{s['k0']}.mp4"))
                     if len(pair) == 2:

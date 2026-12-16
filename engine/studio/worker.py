@@ -572,7 +572,10 @@ def handle(job):
             outputs = {}
         else:
             if job["kind"] == "redo":
-                if params.get("stage") == "resync":     # re-line-up only the recordings whose sync failed, then remix + re-render
+                if params.get("clips"):                 # hand-picked title-card clips: nothing already made is redone
+                    from . import cardclips
+                    cardclips.check(params["clips"]); proj.card_clips = params["clips"]; params = {**params, "only": ["shorts"]}
+                elif params.get("stage") == "resync":     # re-line-up only the recordings whose sync failed, then remix + re-render
                     proj.resync = True                  # done at the start of pipeline.run, so it shows in the job log
                 else:
                     pipeline.invalidate(proj, params.get("stage", "edit"))

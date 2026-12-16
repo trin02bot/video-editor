@@ -463,8 +463,16 @@ def _run(proj: Project, only: list[str] | None, S: "Status") -> dict:
             S.log(f"trailer: skipped ({str(e).splitlines()[0][:160]})"); t = []
         if t:
             out["trailers"] = [str(x) for x in t]; S.output("trailers", out["trailers"])
-    clips = []
-    if want("shorts") and proj.outputs.shorts:
+    clips = []; picked = getattr(proj, "card_clips", None)     # moments chosen by hand (title-card style): only those
+    if want("shorts") and picked:
+        from . import cardclips
+        S.stage("shorts")
+        clips = cardclips.build(proj, sy, fc, segs, gains, final_master, picked, S.log,
+                                on_clip=lambda done: S.output("shorts", [c["file"] for c in done]))
+        if not clips:
+            raise RuntimeError("none of the picked clips could be made")
+        out["shorts"] = [c["file"] for c in clips]; S.output("shorts", out["shorts"])
+    elif want("shorts") and proj.outputs.shorts:
         S.stage("shorts")
         try:
             clips = shorts.build(proj, sy, fc, path, segs, gains, final_master, removals, S.log,
@@ -474,7 +482,7 @@ def _run(proj: Project, only: list[str] | None, S: "Status") -> dict:
             S.log(f"shorts: skipped ({str(e).splitlines()[0][:160]})"); clips = []
         out["shorts"] = [c["file"] for c in clips]; S.output("shorts", out["shorts"])
     viral = []
-    if want("shorts") and proj.outputs.viral:           # extra clips built around proven viral hook formats
+    if want("shorts") and proj.outputs.viral and not picked:           # extra clips built around proven viral hook formats
         try:
             viral = shorts.build(proj, sy, fc, path, segs, gains, final_master, removals, S.log, viral=True,
                                  avoid_extra=[(c["start"], c["end"]) for c in clips],

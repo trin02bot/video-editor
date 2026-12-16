@@ -12,6 +12,7 @@ Unlike shorts.build, the moments aren't chosen by the model: the job says exactl
       "who": {"a": {"C": "seat1"}, "host": {"A": "j"}, ...},  # or say who sits where: seats left to right on a close
                                                # camera, the project's own names on the main one. A shot can then be
                                                # [start, [["a", "b"], "host"]]: a and b together on top, host below
+      "frame": {"host": {"A": [x, y, w, h]}},  # optional: a fixed 9:16 shot of someone who stays seated (source pixels)
       "mute": [[start, end], ...],             # optional: silence these moments (drop the word with "fix": {"word": ""})
       "place": {"C": 3122.0},                  # optional, with "wear": a camera not in the edit yet, and when it starts
       "n": 7, "suffix": "Speaker view",        # optional: clip number and file name ending
@@ -354,12 +355,13 @@ def build(proj, sync, fc, segs, gains, final_audio: Path, clips, log=print, on_c
                             log(f"  {t0:.1f}-{t1:.1f} {' and '.join(w)} on camera {cam}, crop {crop}"); continue
                         cam = c["cam"] if c["cam"] in who[w] and c["cam"] in C and f"pos_{who[w][c['cam']]}" in C[c["cam"]] and file_at(Y, c["cam"], t0, t1, margin=0.0) else \
                             proj.master.id if proj.master.id in who[w] else next(iter(who[w]))
-                        crop = framing.vertical(P, C, cam, who[w][cam], t0, t1, punch)
-                        if c.get("wear") or c.get("who"):
+                        fixed = ((c.get("frame") or {}).get(w) or {}).get(cam)
+                        crop = list(fixed) if fixed else framing.vertical(P, C, cam, who[w][cam], t0, t1, punch)
+                        if not fixed and (c.get("wear") or c.get("who")):
                             crop = clear(P, C, cam, who[w][cam], t0, t1, crop)
                         if len(pair) == 2:
                             H = framing._src(P, cam)[1]; m, _ = framing.F.median_pos(C, cam, who[w][cam], t0, t1)
-                            crop = panel(crop, i == 0, H, (m[1] if m is not None else 0.35) * H)
+                            crop = panel(crop, i == 0, H, crop[1] + crop[3] * 0.32 if fixed else (m[1] if m is not None else 0.35) * H)
                         e = {"k0": s["k0"], "k1": s["k1"], "shot": f"{cam}:vertical:{who[w][cam]}", "crop": crop}
                         f2 += render.render_segments(P, Y, gains, [e], tmp / "seg", 1080, 960 if len(pair) == 2 else 1920)
                         log(f"  {t0:.1f}-{t1:.1f} {w} on camera {cam} ({who[w][cam]}), crop {crop}")

@@ -5,7 +5,9 @@ Unlike shorts.build, the moments aren't chosen by the model: the job says exactl
   redo job params: {"only": ["shorts"], "clips": [{
       "title": "Have This Talk\\nBefore Draft Night",
       "parts": [[start, end], ...],            # master-timeline seconds, joined in order
-      "shots": [[start, "person"], ...],       # who is on screen from that second on
+      "shots": [[start, "person"], ...],       # who is on screen from that second on, or "auto": whoever is talking,
+                                               # opening on two people side by side ("split" seconds, default 2.5)
+      "n": 7, "suffix": "Speaker view",        # optional: clip number and file name ending
       "cam": "B",                              # preferred camera (falls back to one that has the shot)
       "fix": {"heard": "correct"}              # caption spellings
   }]}
@@ -81,6 +83,8 @@ def check(clips) -> list[dict]:
         parts = [(round(float(a) * FPS), round(float(b) * FPS)) for a, b in c["parts"]]
         if not parts or any(b - a < FPS // 2 for a, b in parts) or any(y[0] < x[1] for x, y in zip(parts, parts[1:])):
             raise ValueError(f"clip {i}: parts must be in order and at least half a second long")
+        if c["shots"] == "auto" and not c.get("cam"):
+            raise ValueError(f"clip {i}: following the speaker needs a close camera (cam)")
         out.append({**c, "frames": parts})
     return out
 
@@ -92,6 +96,48 @@ def edit_list(c: dict) -> list[dict]:
         marks = [a] + [t for t, _ in shots if a < t < b] + [b]
         for x, y in zip(marks, marks[1:]):
             segs.append({"k0": x, "k1": y, "who": next((p for t, p in reversed(shots) if t <= x), shots[0][1]), "part": n})
+    return segs
+
+
+def follow(c: dict, path, P: int, min_turn: float = 1.3) -> list[dict]:
+    """Parts split into shots of whoever is talking: opens on two people, then one at a time; quick back-and-forth
+    (several changes within a few seconds) goes back to two people. `who` is a person number, or a pair."""
+    from . import speakers
+    segs = []
+    for n, (a, b) in enumerate(c["frames"]):
+        raw = [[round(x * FPS), round(y * FPS), w] for x, y, w in speakers.turns(path, P, a / FPS, b / FPS, 0.5)] or [[a, b, 0]]
+        raw[0][0], raw[-1][1] = a, b
+        out, i = [], 0
+        while i < len(raw):
+            j = i
+            while j < len(raw) and raw[j][1] - raw[j][0] < min_turn * FPS:
+                j += 1
+            two = list(dict.fromkeys(r[2] for r in raw[i:j]))
+            if j - i >= 2 and len(two) == 2 and raw[j - 1][1] - raw[i][0] >= min_turn * FPS:      # quick exchange: both
+                out.append([raw[i][0], raw[j - 1][1], tuple(sorted(two))]); i = j
+            elif j > i:                                                                        # a short blip: stay put
+                if out:
+                    out[-1][1] = raw[j - 1][1]
+                elif j < len(raw):
+                    raw[j][0] = raw[i][0]
+                else:
+                    out.append([raw[i][0], raw[j - 1][1], raw[i][2]])
+                i = j
+            else:
+                if out and out[-1][2] == raw[i][2]:
+                    out[-1][1] = raw[i][1]
+                else:
+                    out.append(list(raw[i]))
+                i += 1
+        segs += [{"k0": x, "k1": y, "who": w, "part": n} for x, y, w in out]
+    k = round(float(c.get("split", 2.5)) * FPS)                       # the opening: two people side by side
+    if k and not isinstance(segs[0]["who"], tuple) and P > 1:
+        s = segs[0]; nxt = next((x["who"] for x in segs[1:] if not isinstance(x["who"], tuple) and x["who"] != s["who"]), None)
+        pair = tuple(sorted((s["who"], 1 - s["who"] if s["who"] < 2 else (nxt if nxt is not None else 0))))
+        if s["k1"] - s["k0"] > k + FPS:
+            segs = [{**s, "k1": s["k0"] + k, "who": pair}, {**s, "k0": s["k0"] + k}] + segs[1:]
+        else:
+            segs[0] = {**s, "who": pair}
     return segs
 
 
@@ -107,22 +153,54 @@ def clip_words(c: dict, words) -> list[list]:
     return _merge([w for w in out if w[2]])
 
 
+def half(crop: list[int]) -> list[int]:
+    """The middle half of a 9:16 crop: one side of a two-person frame."""
+    x, y, w, h = crop; w2 = w // 4 * 2
+    return [x + (w - w2) // 2, y, w2, h]
+
+
+def side_by_side(left: Path, right: Path, out: Path) -> Path:
+    run(["ffmpeg", "-v", "error", "-y", "-i", str(left), "-i", str(right), "-filter_complex",
+         "[0:v][1:v]hstack=2,drawbox=x=537:y=0:w=6:h=1920:color=white:t=fill,setsar=1[v]", "-map", "[v]"] + render.ENC + [str(out)])
+    return out
+
+
 def build(proj, sync, fc, segs, gains, final_audio: Path, clips, log=print, on_clip=None) -> list[dict]:
     from .sync import file_at
     words = [(w[0], w[1], w[2]) for s in segs for w in s["words"]]
-    out_dir = proj.out_dir / "shorts"; out_dir.mkdir(parents=True, exist_ok=True); done = []
+    out_dir = proj.out_dir / "shorts"; out_dir.mkdir(parents=True, exist_ok=True); done = []; talk = None
     for n, c in enumerate(check(clips), 1):
+        n = int(c.get("n") or n)
         title = " ".join(c["title"].split())
         try:
             tmp = proj.work_dir / f"card{n:02d}"; shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(parents=True)
-            edl = []
-            for s in edit_list(c):
-                t0, t1, pid = s["k0"] / FPS, s["k1"] / FPS, s["who"]; cam = c.get("cam")
-                if not cam or not file_at(sync, cam, t0, t1, margin=0.0):
-                    cam = framing.best_camera_for(proj, pid, t0, t1, sync) or proj.master.id
-                edl.append({**s, "shot": f"{cam}:vertical:{pid}",
-                            "crop": framing.vertical(proj, fc, cam, pid, t0, t1, PUNCH if s["part"] % 2 else 1.0)})
-            v = render.concat(render.render_segments(proj, sync, gains, edl, tmp / "seg", 1080, 1920), tmp / "v.mp4")
+            edl, files = [], []
+            if c["shots"] == "auto":
+                if talk is None or talk[2] != c["cam"]:
+                    from . import talking
+                    talk = (*talking.run(proj, fc, segs, sync, c["cam"], log), c["cam"])
+                path, who = talk[:2]; plan = follow(c, path, len(who)); last = None
+                for s in plan:
+                    t0, t1 = s["k0"] / FPS, s["k1"] / FPS; pair = s["who"] if isinstance(s["who"], tuple) else (s["who"],); f2 = []
+                    punch = PUNCH if len(pair) == 1 and last and last[0] == pair and not last[2] and s["part"] != last[1] else 1.0
+                    for w in pair:
+                        cam = c["cam"] if c["cam"] in who[w] and file_at(sync, c["cam"], t0, t1, margin=0.0) else proj.master.id
+                        crop = framing.vertical(proj, fc, cam, who[w][cam], t0, t1, punch)
+                        e = {"k0": s["k0"], "k1": s["k1"], "shot": f"{cam}:vertical:{who[w][cam]}", "crop": half(crop) if len(pair) == 2 else crop}
+                        f2 += render.render_segments(proj, sync, gains, [e], tmp / "seg", 540 if len(pair) == 2 else 1080, 1920)
+                    files.append(f2[0] if len(f2) == 1 else side_by_side(f2[0], f2[1], tmp / f"two_{s['k0']}.mp4"))
+                    last = (pair, s["part"], punch > 1)
+                    log(f"  {t0:.1f}-{t1:.1f} {'+'.join('/'.join(f'{k}:{v}' for k, v in who[w].items()) for w in pair)}: "
+                        + " ".join(w[2] for w in words if t0 <= (w[0] + w[1]) / 2 < t1)[:150])
+            else:
+                for s in edit_list(c):
+                    t0, t1, pid = s["k0"] / FPS, s["k1"] / FPS, s["who"]; cam = c.get("cam")
+                    if not cam or not file_at(sync, cam, t0, t1, margin=0.0):
+                        cam = framing.best_camera_for(proj, pid, t0, t1, sync) or proj.master.id
+                    edl.append({**s, "shot": f"{cam}:vertical:{pid}",
+                                "crop": framing.vertical(proj, fc, cam, pid, t0, t1, PUNCH if s["part"] % 2 else 1.0)})
+                files = render.render_segments(proj, sync, gains, edl, tmp / "seg", 1080, 1920)
+            v = render.concat(files, tmp / "v.mp4")
             dur = sum(b - a for a, b in c["frames"]) / FPS; N = len(c["frames"])
             cut = "".join(f"[s{i}]atrim=start_sample={a * SR // FPS}:end_sample={b * SR // FPS},asetpts=PTS-STARTPTS,"
                           f"afade=t=in:d=0.02,afade=t=out:st={(b - a) / FPS - 0.02:.3f}:d=0.02[p{i}];" for i, (a, b) in enumerate(c["frames"]))
@@ -132,7 +210,7 @@ def build(proj, sync, fc, segs, gains, final_audio: Path, clips, log=print, on_c
                  f"concat=n={N}:v=0:a=1,loudnorm=I=-14:TP=-1:LRA=9,aresample={SR},apad,atrim=end={dur:.4f}[a]",
                  "-map", "[a]", "-ac", "2", "-c:a", "pcm_s16le", str(aw)])
             cw = clip_words(c, words); captions(cw, tmp / "caps.ass"); card_png(c["title"], tmp / "card.png")
-            f = out_dir / f"Clip{n:02d}_{re.sub(r'[^A-Za-z0-9]+', '_', title).strip('_')[:48]}.mp4"
+            f = out_dir / f"Clip{n:02d}_{re.sub(r'[^A-Za-z0-9]+', '_', title).strip('_')[:48]}{'_' + re.sub(r'[^A-Za-z0-9]+', '_', c['suffix']) if c.get('suffix') else ''}.mp4"
             run(["ffmpeg", "-v", "error", "-y", "-i", str(v), "-i", str(aw), "-i", str(tmp / "card.png"), "-filter_complex",
                  f"[0:v][2:v]overlay=0:0,ass={tmp / 'caps.ass'}:fontsdir={FONT_DIR}[v]", "-map", "[v]", "-map", "1:a",
                  "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-r", str(FPS),

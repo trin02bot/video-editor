@@ -38,8 +38,9 @@ def _yin(x: np.ndarray, frame_length: int = 1024, hop: int = 160) -> np.ndarray:
     return out
 
 
-def run(proj: Project, fc: dict, segs: list[dict], sync: dict, log=print) -> np.ndarray:
-    out = proj.work_dir / "speakers.npy"
+def run(proj: Project, fc: dict, segs: list[dict], sync: dict, log=print, lips: np.ndarray | None = None, name: str = "speakers.npy") -> np.ndarray:
+    """lips (N, P): per-person talking scores to use instead of the cameras' own name order (see talking.py)."""
+    out = proj.work_dir / name
     if out.exists():
         return np.load(out)
     import librosa
@@ -53,6 +54,8 @@ def run(proj: Project, fc: dict, segs: list[dict], sync: dict, log=print) -> np.
         acts = [F.activity(fc[c.id][f"mouth_{p.id}"]) for c in proj.cameras if p.id in c.frontal and f"mouth_{p.id}" in fc[c.id]]
         if acts:
             V[:, i] = np.nanmax(np.vstack(acts), 0) if len(acts) > 1 else acts[0]
+    if lips is not None:
+        V = np.full((N, P), np.nan); m = min(N, len(lips)); V[:m] = lips[:m]
     # ---- speech mask from transcript words
     speech = np.zeros(N, bool)
     for s in segs:

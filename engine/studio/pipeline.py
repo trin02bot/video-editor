@@ -467,11 +467,15 @@ def _run(proj: Project, only: list[str] | None, S: "Status") -> dict:
     if want("shorts") and picked:
         from . import cardclips
         S.stage("shorts")
+        sample = getattr(proj, "card_sample", False)           # a test look: listed with the previews, the finished set stays in place
+        key = "trailer_previews" if sample else "shorts"
         clips = cardclips.build(proj, sy, fc, segs, gains, final_master, picked, S.log,
-                                on_clip=lambda done: S.output("shorts", [c["file"] for c in done]))
+                                on_clip=lambda done: S.output(key, [c["file"] for c in done]))
         if not clips:
             raise RuntimeError("none of the picked clips could be made")
-        out["shorts"] = [c["file"] for c in clips]; S.output("shorts", out["shorts"])
+        out[key] = [c["file"] for c in clips]; S.output(key, out[key])
+        if sample:
+            clips = []
     elif want("shorts") and proj.outputs.shorts:
         S.stage("shorts")
         try:

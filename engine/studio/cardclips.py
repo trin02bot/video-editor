@@ -217,6 +217,9 @@ def clip_view(proj, sync, tracks, c: dict, cams: list[str], t0: float, t1: float
         if not len(rows):
             log(f"who: camera {cid} shows no faces here"); continue
         xs = np.sort(rows[:, 1]); groups = [g for g in np.split(xs, np.where(np.diff(xs) > 0.06)[0] + 1) if len(g) >= 0.1 * (t1 - t0) * faces.RATE]
+        named = sum(cid in v for v in (c.get("who") or {}).values())         # someone leaning over isn't an extra person
+        if named and len(groups) > named:
+            groups = sorted(sorted(groups, key=len)[-named:], key=np.median)
         mid = [float(np.median(g)) for g in groups]; k = len(mid); names = [f"seat{i + 1}" for i in range(k)]   # people stay seated
         if not k:
             log(f"who: camera {cid} shows no faces here"); continue

@@ -237,9 +237,26 @@ def clip_view(proj, sync, tracks, c: dict, cams: list[str], t0: float, t1: float
 def clear(proj, fc, cam: str, pid: str, t0: float, t1: float, crop: list[int]) -> list[int]:
     """Narrow or move a 9:16 crop so no part of another head is in it (down to a 2.1x enlargement)."""
     x, y, w, h = crop; W, H = framing._src(proj, cam)
-    L, R = framing._bounds(fc, proj, cam, [pid], t0, t1, W)
     m, _ = framing.F.median_pos(fc, cam, pid, t0, t1)
-    if m is None or (x >= L and x + w <= R):
+    if m is None:
+        return crop
+    # people stay in their seats: a short stretch where the tracking mixes two of them up is put right by the minutes around it
+    seat = lambda p: framing.F.median_pos(fc, cam, p, max(0.0, t0 - 90), t1 + 90)[0]
+    own = seat(pid)
+    if own is not None and abs(own[0] - m[0]) > 0.1:
+        x = int(min(max(x + (own[0] - m[0]) * W, 0), W - w)); y = int(min(max(y + (own[1] - m[1]) * H, 0), H - h)); m = own
+    L, R = 0.0, float(W)
+    for p in proj.cam(cam).order:
+        o = seat(p) if p != pid else None
+        if o is None or abs(o[0] - m[0]) < 0.08:
+            continue
+        half = o[2] * W * framing.HEAD
+        if o[0] > m[0]:
+            R = min(R, o[0] * W - half)
+        else:
+            L = max(L, o[0] * W + half)
+    crop = [x, y, w, h]
+    if x >= L and x + w <= R:
         return crop
     w2 = int(min(w, max(R - L, 1080 / 2.1))) // 2 * 2; h2 = round(w2 * 16 / 9) // 2 * 2
     x2 = int(min(max(m[0] * W - w2 / 2, min(L, R - w2)), max(R - w2, L))); x2 = max(0, min(x2, W - w2))

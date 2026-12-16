@@ -259,7 +259,8 @@ def wearing(proj, sync, fc, wear: dict, cams: list[str], t0: float, t1: float, l
                    key=lambda r: r[0], default=(0, (), ()))
         for a, p in zip(best[1], best[2]):
             log(f"who: camera {cam} {a} = {p} (color distance {d[a, p]:.0f})")
-            if d[a, p] < 30:
+            if d[a, p] < 30 or (len(col) == len(want) == len(wear) and any(d[x, y] < 20 for x, y in zip(best[1], best[2]))):
+                # (same number of people as names, and one of them is certain: the rest follows)
                 out[a][cam] = p
         rest = [p for p in col if p not in best[2]]; open_ = [a for a in wear if not wear[a]]
         if cam == proj.master.id and len(rest) == 1 and len(open_) == 1:

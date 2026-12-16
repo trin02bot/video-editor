@@ -271,6 +271,7 @@ def _run(proj: Project, only: list[str] | None, S: "Status") -> dict:
         placed = set(json.loads(sf0.read_text()).get("files") or {})
         keep = [c for c in proj.cameras if c.master_audio or any(f in placed for f in c.files)]
         if len(keep) < len(proj.cameras):
+            proj.all_cameras = list(proj.cameras)       # a picked clip may still use one, with a start time of its own
             S.log(f"{only[0]}: skipping new camera {', '.join(c.id for c in proj.cameras if c not in keep)} - it joins on the next episode update")
             proj.cameras = keep
             proj.skip_settings = True                   # the camera list is only trimmed for this run: nothing really changed

@@ -6,7 +6,9 @@ Unlike shorts.build, the moments aren't chosen by the model: the job says exactl
       "title": "Have This Talk\\nBefore Draft Night",
       "parts": [[start, end], ...],            # master-timeline seconds, joined in order
       "shots": [[start, "person"], ...],       # who is on screen from that second on, or "auto": whoever is talking,
-                                               # opening on two people side by side ("split" seconds, default 2.5)
+                                               # opening on two people, one above the other ("split" seconds, default 2.5)
+                                               # a pair ([start, ["a", "b"]]) shows both: a on top, b below
+      "wear": {"a": "#335577", ...},           # optional: find the people in "shots" by the color of their top
       "n": 7, "suffix": "Speaker view",        # optional: clip number and file name ending
       "cam": "B",                              # preferred camera (falls back to one that has the shot)
       "fix": {"heard": "correct"}              # caption spellings
@@ -27,10 +29,11 @@ from .shorts import FONT_DIR, _merge
 CARD_Y, CARD_H2 = 1074, 242          # top of the card; its height with two lines
 F_CARD = str(FONT_DIR / "Inter-ExtraBold.otf")
 TRACK = -0.022                        # letter spacing of the card title, in ems
+SPLIT_CAP = 1136                     # captions while two people are on screen: just under the card on the seam
 PUNCH = 1.12                         # every other part sits a little closer, so a join reads as a camera change
 
 
-def card_png(title: str, out: Path) -> Path:
+def card_png(title: str, out: Path, mid: int = CARD_Y + CARD_H2 // 2) -> Path:
     """Full-frame transparent PNG with the white title card."""
     lines = [x.strip() for x in title.split("\n") if x.strip()]; size = 80
     width = lambda x, z: ImageFont.truetype(F_CARD, z).getlength(x) + TRACK * z * (len(x) - 1)
@@ -38,7 +41,7 @@ def card_png(title: str, out: Path) -> Path:
         size -= 2
     f = ImageFont.truetype(F_CARD, size); lh = round(size * 1.15)
     w = round(max(width(x, size) for x in lines)) + 94; h = lh * len(lines) + 58
-    x0, y0 = (1080 - w) // 2, CARD_Y + (CARD_H2 - h) // 2
+    x0, y0 = (1080 - w) // 2, mid - h // 2
     im = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
     d.rounded_rectangle([x0, y0, x0 + w - 1, y0 + h - 1], radius=24, fill=(255, 255, 255, 255))
     for i, x in enumerate(lines):
@@ -49,8 +52,9 @@ def card_png(title: str, out: Path) -> Path:
     return out
 
 
-def captions(words, out: Path) -> Path:
-    """Up to three words at a time, white with a soft shadow, centred under the card."""
+def captions(words, out: Path, split: list | None = None) -> Path:
+    """Up to three words at a time, white with a soft shadow, centred under the card (which sits on the seam while
+    two people are on screen: split = those stretches, in clip seconds)."""
     groups, g = [], []
     for a, b, w in words:
         if g and a - g[-1][1] > 0.8:
@@ -67,7 +71,11 @@ def captions(words, out: Path) -> Path:
         if i + 1 < len(groups):
             end = groups[i + 1][0][0] if groups[i + 1][0][0] - x[-1][1] < 0.5 else min(end, groups[i + 1][0][0])
         text = re.sub(r"[.,]+$", "", " ".join(w for _, _, w in x)).replace("{", "(").replace("}", ")")
-        ev.append(f"Dialogue: 0,{ts(x[0][0])},{ts(max(end, x[0][0] + 0.1))},Cap,,0,0,0,,{{\\pos(540,1480)\\blur2}}{text}")
+        t0 = x[0][0]; end = max(end, t0 + 0.1)
+        cuts = [t0] + sorted(t for r in split or [] for t in r if t0 + 0.02 < t < end - 0.02) + [end]
+        for u, v in zip(cuts, cuts[1:]):
+            y = SPLIT_CAP if any(p <= (u + v) / 2 < q for p, q in split or []) else 1480
+            ev.append(f"Dialogue: 0,{ts(u)},{ts(v)},Cap,,0,0,0,,{{\\pos(540,{y})\\blur2}}{text}")
     out.write_text("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\n[V4+ Styles]\n"
                    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
                    "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
@@ -153,15 +161,67 @@ def clip_words(c: dict, words) -> list[list]:
     return _merge([w for w in out if w[2]])
 
 
-def half(crop: list[int]) -> list[int]:
-    """The middle half of a 9:16 crop: one side of a two-person frame."""
-    x, y, w, h = crop; w2 = w // 4 * 2
-    return [x + (w - w2) // 2, y, w2, h]
+def panel(crop: list[int], top: bool, H: int, face_y: float) -> list[int]:
+    """One half (1080x960) of a two-person frame, at the same size as that person's full-screen shot. The face sits
+    above the title card in the top half and below the captions in the bottom half. face_y: source pixels."""
+    x, y, w, _ = crop; h = round(w * 8 / 9) // 2 * 2
+    return [x, int(min(max(face_y - h * (0.42 if top else 0.56), 0), H - h)), w, h]
 
 
-def side_by_side(left: Path, right: Path, out: Path) -> Path:
-    run(["ffmpeg", "-v", "error", "-y", "-i", str(left), "-i", str(right), "-filter_complex",
-         "[0:v][1:v]hstack=2,drawbox=x=537:y=0:w=6:h=1920:color=white:t=fill,setsar=1[v]", "-map", "[v]"] + render.ENC + [str(out)])
+def stacked(top: Path, bottom: Path, out: Path) -> Path:
+    run(["ffmpeg", "-v", "error", "-y", "-i", str(top), "-i", str(bottom), "-filter_complex",
+         "[0:v][1:v]vstack=2,drawbox=x=0:y=957:w=1080:h=6:color=white:t=fill,setsar=1[v]", "-map", "[v]"] + render.ENC + [str(out)])
+    return out
+
+
+def wearing(proj, sync, fc, wear: dict, cams: list[str], t0: float, t1: float, log=print) -> dict[str, dict[str, str]]:
+    """{person: {camera: that camera's name for them}}, matched by the color of what they wear under each face.
+    A person in the clip with no color given is whoever is left over on the main camera."""
+    import subprocess
+    from itertools import permutations
+
+    import cv2
+    import numpy as np
+    from . import media
+    from .sync import file_at
+    lab = lambda rgb: cv2.cvtColor(np.float32([[rgb]]) / 255, cv2.COLOR_RGB2LAB)[0, 0]
+    want = {p: lab([int(h.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)]) for p, h in wear.items() if h}
+    out = {p: {} for p in wear}
+    for cam in cams:
+        seen = {p: [] for p in proj.cam(cam).order}; f0 = proj.cam(cam).files[0]; info = media.probe(f0); W, H = info["width"], info["height"]
+        for t in np.linspace(t0 + 0.5, t1 - 0.5, 9):
+            fa = file_at(sync, cam, t, t + 0.1, margin=0.0)
+            if not fa:
+                continue
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{fa[1]:.2f}", "-i", fa[0], "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                                 capture_output=True).stdout
+            if len(raw) != W * H * 3:
+                continue
+            im = np.frombuffer(raw, np.uint8).reshape(H, W, 3)
+            for p in seen:
+                m, _ = framing.F.median_pos(fc, cam, p, t - 0.5, t + 0.5)
+                if m is None:
+                    continue
+                cx, cy, w, h = m[0] * W, m[1] * H, m[2] * W, m[3] * H
+                q = im[int(min(cy + 1.1 * h, H - 2)):int(min(cy + 2.0 * h, H)), int(max(cx - 0.6 * w, 0)):int(min(cx + 0.6 * w, W))]
+                if q.size:
+                    seen[p].append((np.median(q.reshape(-1, 3), 0), cx / W))
+        col = {p: np.median([c for c, _ in v], 0) for p, v in seen.items() if v}
+        log(f"who: camera {cam} " + ", ".join(f"{p} wears #{''.join(f'{int(c):02x}' for c in v)} at {np.median([x for _, x in seen[p]]):.2f}" for p, v in col.items()))
+        d = {(a, p): float(np.linalg.norm((want[a] - lab(v))[1:]) + 0.3 * abs((want[a] - lab(v))[0])) for a in want for p, v in col.items()}
+        k = min(len(want), len(col))
+        best = min(((sum(d[a, p] for a, p in zip(names, slots)), names, slots) for names in permutations(want, k) for slots in permutations(col, k)),
+                   key=lambda r: r[0], default=(0, (), ()))
+        for a, p in zip(best[1], best[2]):
+            log(f"who: camera {cam} {a} = {p} (color distance {d[a, p]:.0f})")
+            if d[a, p] < 30:
+                out[a][cam] = p
+        rest = [p for p in col if p not in best[2]]; open_ = [a for a in wear if not wear[a]]
+        if cam == proj.master.id and len(rest) == 1 and len(open_) == 1:
+            out[open_[0]][cam] = rest[0]
+    missing = [p for p, v in out.items() if not v]
+    if missing:
+        raise ValueError(f"couldn't find {', '.join(missing)} on any camera")
     return out
 
 
@@ -175,23 +235,34 @@ def build(proj, sync, fc, segs, gains, final_audio: Path, clips, log=print, on_c
         try:
             tmp = proj.work_dir / f"card{n:02d}"; shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(parents=True)
             edl, files = [], []
-            if c["shots"] == "auto":
-                if talk is None or talk[2] != c["cam"]:
-                    from . import talking
-                    talk = (*talking.run(proj, fc, segs, sync, c["cam"], log), c["cam"])
-                path, who = talk[:2]; plan = follow(c, path, len(who)); last = None
+            split, at = [], 0.0
+            if c["shots"] == "auto" or c.get("wear"):
+                if c.get("wear"):
+                    who = wearing(proj, sync, fc, c["wear"], list(dict.fromkeys([c["cam"], proj.master.id])), c["frames"][0][0] / FPS, c["frames"][-1][1] / FPS, log)
+                    plan = [{**s, "who": tuple(s["who"]) if isinstance(s["who"], list) else s["who"]} for s in edit_list(c)]
+                else:
+                    if talk is None or talk[2] != c["cam"]:
+                        from . import talking
+                        talk = (*talking.run(proj, fc, segs, sync, c["cam"], log), c["cam"])
+                    path, who = talk[:2]; plan = follow(c, path, len(who))
+                last = None
                 for s in plan:
                     t0, t1 = s["k0"] / FPS, s["k1"] / FPS; pair = s["who"] if isinstance(s["who"], tuple) else (s["who"],); f2 = []
                     punch = PUNCH if len(pair) == 1 and last and last[0] == pair and not last[2] and s["part"] != last[1] else 1.0
-                    for w in pair:
-                        cam = c["cam"] if c["cam"] in who[w] and file_at(sync, c["cam"], t0, t1, margin=0.0) else proj.master.id
+                    for i, w in enumerate(pair):
+                        cam = c["cam"] if c["cam"] in who[w] and file_at(sync, c["cam"], t0, t1, margin=0.0) else \
+                            proj.master.id if proj.master.id in who[w] else next(iter(who[w]))
                         crop = framing.vertical(proj, fc, cam, who[w][cam], t0, t1, punch)
-                        e = {"k0": s["k0"], "k1": s["k1"], "shot": f"{cam}:vertical:{who[w][cam]}", "crop": half(crop) if len(pair) == 2 else crop}
-                        f2 += render.render_segments(proj, sync, gains, [e], tmp / "seg", 540 if len(pair) == 2 else 1080, 1920)
-                    files.append(f2[0] if len(f2) == 1 else side_by_side(f2[0], f2[1], tmp / f"two_{s['k0']}.mp4"))
-                    last = (pair, s["part"], punch > 1)
-                    log(f"  {t0:.1f}-{t1:.1f} {'+'.join('/'.join(f'{k}:{v}' for k, v in who[w].items()) for w in pair)}: "
-                        + " ".join(w[2] for w in words if t0 <= (w[0] + w[1]) / 2 < t1)[:150])
+                        if len(pair) == 2:
+                            H = framing._src(proj, cam)[1]; m, _ = framing.F.median_pos(fc, cam, who[w][cam], t0, t1)
+                            crop = panel(crop, i == 0, H, (m[1] if m is not None else 0.35) * H)
+                        e = {"k0": s["k0"], "k1": s["k1"], "shot": f"{cam}:vertical:{who[w][cam]}", "crop": crop}
+                        f2 += render.render_segments(proj, sync, gains, [e], tmp / "seg", 1080, 960 if len(pair) == 2 else 1920)
+                        log(f"  {t0:.1f}-{t1:.1f} {w} on camera {cam} ({who[w][cam]}), crop {crop}")
+                    files.append(f2[0] if len(f2) == 1 else stacked(f2[0], f2[1], tmp / f"two_{s['k0']}.mp4"))
+                    if len(pair) == 2:
+                        split.append((at, at + t1 - t0))
+                    at += t1 - t0; last = (pair, s["part"], punch > 1)
             else:
                 for s in edit_list(c):
                     t0, t1, pid = s["k0"] / FPS, s["k1"] / FPS, s["who"]; cam = c.get("cam")
@@ -209,10 +280,11 @@ def build(proj, sync, fc, segs, gains, final_audio: Path, clips, log=print, on_c
                  f"[0:a]asplit={N}" + "".join(f"[s{i}]" for i in range(N)) + ";" + cut + "".join(f"[p{i}]" for i in range(N)) +
                  f"concat=n={N}:v=0:a=1,loudnorm=I=-14:TP=-1:LRA=9,aresample={SR},apad,atrim=end={dur:.4f}[a]",
                  "-map", "[a]", "-ac", "2", "-c:a", "pcm_s16le", str(aw)])
-            cw = clip_words(c, words); captions(cw, tmp / "caps.ass"); card_png(c["title"], tmp / "card.png")
+            cw = clip_words(c, words); captions(cw, tmp / "caps.ass", split); card_png(c["title"], tmp / "card.png"); card_png(c["title"], tmp / "seam.png", 960)
+            two = "+".join(f"between(t,{x:.3f},{y - 0.5 / FPS:.3f})" for x, y in split) or "0"
             f = out_dir / f"Clip{n:02d}_{re.sub(r'[^A-Za-z0-9]+', '_', title).strip('_')[:48]}{'_' + re.sub(r'[^A-Za-z0-9]+', '_', c['suffix']) if c.get('suffix') else ''}.mp4"
-            run(["ffmpeg", "-v", "error", "-y", "-i", str(v), "-i", str(aw), "-i", str(tmp / "card.png"), "-filter_complex",
-                 f"[0:v][2:v]overlay=0:0,ass={tmp / 'caps.ass'}:fontsdir={FONT_DIR}[v]", "-map", "[v]", "-map", "1:a",
+            run(["ffmpeg", "-v", "error", "-y", "-i", str(v), "-i", str(aw), "-i", str(tmp / "card.png"), "-i", str(tmp / "seam.png"), "-filter_complex",
+                 f"[0:v][2:v]overlay=0:0:enable='not({two})'[o];[o][3:v]overlay=0:0:enable='{two}',ass={tmp / 'caps.ass'}:fontsdir={FONT_DIR}[v]", "-map", "[v]", "-map", "1:a",
                  "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-r", str(FPS),
                  "-c:a", "aac", "-b:a", "256k", "-t", f"{dur:.3f}", "-movflags", "+faststart", str(f)])
         except Exception as e:                        # one bad clip never costs the others
